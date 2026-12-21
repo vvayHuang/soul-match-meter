@@ -1,6 +1,6 @@
 # 靈魂配對測量儀 隱私權政策
 
-最後更新：2026-10-06
+最後更新：2026-12-21
 
 「靈魂配對測量儀」（以下稱「本 App」）是一個娛樂用的小遊戲。本 App 沒有帳號，不會要求你的姓名或任何聯絡方式。為了讓配對結果自動送達對方，本 App 會上傳測量序號；「報告合照」（預設開啟，可以關閉）另外會上傳一格由相機畫面算出來的熱度資料，認識你的人可能從中認得出你。說明如下。
 
@@ -58,13 +58,24 @@
 
 本 App 另有網頁版，以上原則同樣適用，另外說明如下：
 
-- 網頁版**沒有帳號**，也**不使用**任何廣告、分析或追蹤工具。除了載入網頁本身與上面說明的「配對中繼」，不會再連上網路。
+- 網頁版**不需要註冊**（見下面「網頁版的配對伺服器」說明的匿名帳號），也**不使用**任何廣告、分析或追蹤工具。除了載入網頁本身、上面說明的「配對中繼」與下面的「網頁版的配對伺服器」，不會再連上網路。
 - 你的紀錄只存在**你這台裝置的瀏覽器**裡，我們看不到。測量序號與熱度資料只會依上面「配對中繼」與「報告合照」的說明上傳。清除瀏覽器的網站資料就會全部刪除；使用私密瀏覽時不會保留。
 - 網頁版會在你第一次點擊畫面後，請瀏覽器詢問是否允許使用前鏡頭，用來把畫面即時模擬成「熱像」效果。鏡頭畫面**只在你的瀏覽器裡即時處理**，不會錄影，鏡頭畫面本身也不會上傳。你可以拒絕，網頁會改用靜態圖片，功能照常可以使用。
 - 測量完成的那一刻，網頁會留下當下那一格熱像畫面，當作收據與報告的背景。這一格畫面本身只暫存在這個分頁裡，關掉或重新整理就消失；只有在你按下「匯出熱像報告」時，才會成為報告圖片的一部分，由你決定存到哪裡、傳給誰。「報告合照」的做法同上。
 - 網頁版不會讀取你的相簿。
 - 放進剪貼簿的內容只有你的序號。序號只代表你選的三個答案，不含任何個人資料。
 - 和所有網站一樣，開啟網頁時，網站主機可能會記錄 IP 位址等連線資訊；我們不會取得或使用這些資訊。
+
+## 網頁版的配對伺服器
+
+網頁版的配對改用「配對伺服器」，取代上面的「配對中繼」。做法如下：
+
+- **匿名帳號**：不需要註冊。第一次配對時，瀏覽器會在背景建立一個匿名帳號，只是一串隨機 ID，不含姓名、信箱、電話或任何個人資料。它存在這個瀏覽器裡，用來分辨哪一輪是你開的、哪一輪是你加入的；清除瀏覽器的網站資料就會換一個新的。
+- **配對紀錄**：每一輪配對在伺服器上記錄一筆：雙方的測量序號、雙方的匿名 ID、這一輪的狀態（等待中、作答中、完成、已結束、已過期）與時間，以及開啟「報告合照」時雙方的熱度資料。
+- **誰看得到**：只有這一輪的雙方讀得到這筆紀錄。熱度資料只在雙方都開啟「報告合照」、而且這一輪完成後，才交給對方。
+- **結束與使用一次**：先測的一方可以隨時結束這一輪；一組序號只能完成一次。結束、完成或過期的序號不能再用來配對。
+- **保存期間**：每一筆紀錄在建立 **48 小時**後刪除。一輪在建立後 24 小時內沒有完成，就會過期。
+- **主機**：配對伺服器由 Supabase 代管。和所有網路服務一樣，連線時 Supabase 會處理 IP 位址等連線資訊；我們不會用它來辨識你。
 
 ## 兒童
 
@@ -78,7 +89,7 @@
 
 # Soul Match Meter Privacy Policy
 
-Last updated: 2026-10-06
+Last updated: 2026-12-21
 
 Soul Match Meter ("the App") is an entertainment app. It has no accounts and never asks for your name or contact details. To deliver a match result to the other person automatically, the App uploads measurement serials; "Pair photo" (on by default; you can turn it off) also uploads a heat grid computed from the camera view, from which someone who knows you may recognise you. Details are below.
 
@@ -89,6 +100,7 @@ Soul Match Meter ("the App") is an entertainment app. It has no accounts and nev
 - **Photos.** The App only adds an image to your photo library when you export a report and choose "Save Image". It never reads your photos.
 - **On-device data.** Your history is stored only on your device so you can resume a pairing. It holds serials and, with Pair photo on, both people's heat grids; these are uploaded only as described under the pairing relay and Pair photo. You can clear the history on the Log screen; deleting the App removes all of it.
 - **Copying and sharing.** Your serial goes to the clipboard only when you choose to copy it, for you to paste to the other person. Report images are sent only when you choose to export them through the system share sheet. Apart from the serials and heat grids described above, the App never sends anything on its own.
-- **Web version.** The web version has no accounts and no advertising, analytics, or tracking, and uses the network only to load the page itself and for the pairing relay described above. Your history stays in your browser's storage on your device; clearing the site's data removes it. After your first tap it asks the browser for the front camera, to render a simulated thermal view. Camera frames are processed in your browser in real time and are never recorded, and the frames themselves are never uploaded; you can decline and it uses still images instead. The single frame frozen when a measurement completes is kept only in the open tab, as the backdrop of the receipt and the report, and becomes part of a report image only if you export one. Pair photo works as described above. It never reads your photos. Copying puts only your serial on the clipboard; it encodes only your three answers. As with any website, the host may log connection details such as IP addresses when the page is opened; we do not obtain or use them.
+- **Web version.** The web version needs no sign-up (see the anonymous account under the web version's pairing server below) and has no advertising, analytics, or tracking, and uses the network only to load the page itself, for the pairing relay described above, and for the web version's pairing server below. Your history stays in your browser's storage on your device; clearing the site's data removes it. After your first tap it asks the browser for the front camera, to render a simulated thermal view. Camera frames are processed in your browser in real time and are never recorded, and the frames themselves are never uploaded; you can decline and it uses still images instead. The single frame frozen when a measurement completes is kept only in the open tab, as the backdrop of the receipt and the report, and becomes part of a report image only if you export one. Pair photo works as described above. It never reads your photos. Copying puts only your serial on the clipboard; it encodes only your three answers. As with any website, the host may log connection details such as IP addresses when the page is opened; we do not obtain or use them.
+- **Web version's pairing server.** The web version pairs through a pairing server instead of the relay above. Nobody signs up: the first time you pair, the browser quietly creates an anonymous account, which is only a random ID with no name, email, phone number, or other personal data. It is kept in that browser to tell which rounds you started and which you joined; clearing the site's data replaces it with a new one. For each round the server keeps one record: both people's serials, both anonymous IDs, the round's state (waiting, answering, done, ended, or expired) and times, and both people's heat grids when "Pair photo" is on. Only the two people in a round can read its record, and a heat grid is given to the other person only when both have Pair photo on and the round is done. The person who measures first can end a round at any time, and a serial can complete only one round; an ended, finished, or expired serial can't be used to pair again. Each record is deleted **48 hours** after it is created, and a round that isn't finished within 24 hours expires. The pairing server is hosted by Supabase; as with any network service, Supabase processes connection details such as IP addresses. We do not use them to identify you.
 
 Contact: [soulmatchmeter@gmail.com](mailto:soulmatchmeter@gmail.com)

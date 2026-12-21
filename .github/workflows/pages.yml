@@ -29,6 +29,19 @@ jobs:
       # Jekyll writes _site as root, hence sudo.
       - name: Add the web version at /play/
         run: sudo cp -r web _site/play
+      # Where the pairing server is: the repository's Actions variables
+      # SUPABASE_URL and SUPABASE_ANON_KEY (Settings → Secrets and variables →
+      # Actions → Variables). Without them the web version keeps to the relay.
+      # The anon key is public by design; the database decides what it allows.
+      - name: Point the web version at Supabase
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          node -e '
+            const { SUPABASE_URL: url = "", SUPABASE_ANON_KEY: key = "" } = process.env;
+            process.stdout.write(`export const SUPABASE_URL = ${JSON.stringify(url.trim())};\nexport const SUPABASE_ANON_KEY = ${JSON.stringify(key.trim())};\n`);
+          ' | sudo tee _site/play/js/config.js > /dev/null
       # Browsers keep these files for ten minutes, and their names never
       # change. Stamping every reference with the commit means a page always
       # loads the scripts and styles it was published with, never a mix.

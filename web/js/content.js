@@ -90,6 +90,13 @@ export const TEXT = {
   errChecksum: 'ERR 09 · 校驗失敗，這個靈魂不存在',
   errOwn: 'ERR 11 · 這是你自己的序號',
   errWrongSet: 'ERR 13 · 題目對不上，這不是回給你的序號',
+  // Web only for now: the pairing server's answers (see backend.js).
+  errNotFound: 'ERR 15 · 序號錯誤，找不到這一輪',
+  errUsed: 'ERR 17 · 這組序號已經被用過了',
+  errGone: 'ERR 19 · 這組序號已失效',
+  errOffline: 'ERR 21 · 連不上配對伺服器，稍後再試',
+  serialChecking: '確認中…',
+  serialStartHost: '改成我先開始測',
 
   // MeterModel.copyCode
   toastCopied: '序號已複製。去聊天室貼給他。',
@@ -98,6 +105,9 @@ export const TEXT = {
   // MeterModel.factoryReset, clearHistory
   toastReset: '已回復原廠設定',
   toastCleared: '紀錄已清空',
+  // Web only for now: ending a round on the pairing server.
+  toastOffline: '連不上配對伺服器，稍後再試',
+  toastJustFinished: '對方剛好測完了，結果馬上出來',
 
   // HomeScreen.swift
   homeStart: '我先開始測',
@@ -109,6 +119,17 @@ export const TEXT = {
   hoursLeft: (hours) => `剩 ${hours} H`,
   hintWaiting: '回到收據',
   hintUnread: '開啟配對報告',
+  // Web only for now: one round waits at a time, and the host can end it.
+  endRound: '結束這一輪',
+  confirmEndTitle: '結束這一輪？',
+  confirmEndNote: '結束後，對方就不能再用這組序號了。',
+  confirmEndYes: '結束',
+  confirmNewTitle: '上一輪還在等對方',
+  confirmNewNote: '開始新的一輪，會先把上一輪結束。',
+  confirmNewYes: '結束並開始',
+  confirmKeep: '先不要',
+  noticeEnded: '對方已結束這一輪',
+  noticeUsed: '這組序號已經被別人用過了',
 
   // SerialEntryScreen.swift
   serialTitleReply: '輸入對方回傳的序號',
@@ -135,6 +156,11 @@ export const TEXT = {
   receiptCopyAgain: '再複製一次',
   receiptNextHost: '對方回傳了 · 輸入他的序號',
   receiptNextArrived: '對方回傳了 · 看配對報告',
+  // Web only for now.
+  receiptAnswering: '對方正在測量……',
+  receiptShare: '分享序號 · 傳給對方',
+  receiptShareAgain: '再分享一次',
+  shareText: (code) => `來測我們的靈魂配對度。我的序號是 ${code}`,
 
   // ReportScreen.swift
   reportExport: '匯出熱像報告',
@@ -172,5 +198,6 @@ export const TEXT = {
   stateUnread: '未讀',
   statePaired: '已配對',
   stateExpired: '已過期',
+  stateEnded: '已結束',
   stateScore: (score) => `${score} %`,
 };

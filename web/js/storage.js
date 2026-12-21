@@ -7,7 +7,8 @@ import { isGrid, isKey } from './heat.js';
 import { DEFAULT_PALETTE, isPalette } from './palette.js';
 
 const SAVED_KEY = 'meter.saved.web.v1';
-const STATUSES = ['waiting', 'unread', 'done', 'expired'];
+// 'ended': the host ended the round before anyone answered it.
+const STATUSES = ['waiting', 'unread', 'done', 'expired', 'ended'];
 
 function validEntry(entry) {
   return Boolean(entry)
@@ -49,6 +50,8 @@ export function loadHistory() {
         heat: isGrid(entry.heat) ? entry.heat : null,
         key: isKey(entry.key) ? entry.key : null,
         filed: entry.filed === true,
+        // Its round on the pairing server (see backend.js), once open.
+        pairingId: typeof entry.pairingId === 'string' ? entry.pairingId : null,
       };
     });
   } catch {
@@ -59,7 +62,8 @@ export function loadHistory() {
 const UNSENT_KEY = 'meter.unsent.web.v1';
 
 // A guest's reply the relay hasn't taken yet: `{ host, guest, since }`, plus
-// `key` and `heat` when the pair photo was on. Null when there is none.
+// `key` and `heat` when the pair photo was on, and `pairing`, the round's id,
+// when it goes to the pairing server. Null when there is none.
 export function loadUnsentReply() {
   try {
     const reply = JSON.parse(localStorage.getItem(UNSENT_KEY));
@@ -75,6 +79,7 @@ export function loadUnsentReply() {
       since: reply.since,
       key,
       heat: key && isGrid(reply.heat) ? reply.heat : null,
+      pairing: typeof reply.pairing === 'string' ? reply.pairing : null,
     };
   } catch {
     return null;

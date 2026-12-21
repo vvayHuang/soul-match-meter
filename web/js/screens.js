@@ -58,6 +58,21 @@ function spacer() {
   return h('div', { class: 'spacer' });
 }
 
+// A question over the screen, with a way back and a way on.
+function dialog(title, note, keepLabel, onKeep, goLabel, onGo) {
+  return h(
+    'div',
+    { class: 'overlay' },
+    h(
+      'div',
+      { class: 'dialog', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title },
+      h('h2', { class: 'dialog-title' }, title),
+      note && h('p', { class: 'dialog-note' }, note),
+      h('div', { class: 'dialog-actions' }, button(keepLabel, onKeep), button(goLabel, onGo, true)),
+    ),
+  );
+}
+
 // Where the model's passing toast lands on a screen. Returns the slot and
 // the function that keeps it current.
 function toastSlot() {
@@ -180,13 +195,63 @@ function pendingPlate(entry) {
 }
 
 function home() {
-  const plateSlot = h('div', { class: 'row' });
+  const plateSlot = h('div', { class: 'pending-slot' });
+  const noticeSlot = h('div', { class: 'row' });
+  let shownPlate = null;
+  let shownNotice = null;
+  let shownDialog = null;
+  let overlay = null;
   const update = () => {
     const entry = model.pending();
-    plateSlot.replaceChildren(...(entry ? [pendingPlate(entry)] : []));
-    plateSlot.hidden = !entry;
+    const plate = entry ? `${entry.id}:${entry.status}:${model.hoursLeft(entry)}` : '';
+    if (plate !== shownPlate) {
+      shownPlate = plate;
+      plateSlot.replaceChildren(...(entry ? [
+        pendingPlate(entry),
+        // A round still out can be ended from here.
+        entry.status === 'waiting' && h(
+          'div',
+          { class: 'row' },
+          spacer(),
+          smallButton(TEXT.endRound, () => model.askEndRound(entry)),
+        ),
+      ] : []));
+      plateSlot.hidden = !entry;
+    }
+    if (state.notice !== shownNotice) {
+      shownNotice = state.notice;
+      const line = shownNotice ? toast(shownNotice, 'info') : null;
+      if (line) line.style.flex = '1';
+      noticeSlot.replaceChildren(...(line ? [line] : []));
+      noticeSlot.hidden = !line;
+    }
+    const want = state.confirmingEnd ? 'end' : (state.confirmingNewRound ? 'new' : null);
+    if (want !== shownDialog) {
+      shownDialog = want;
+      overlay?.remove();
+      overlay = null;
+      if (want === 'end') {
+        overlay = dialog(
+          TEXT.confirmEndTitle,
+          TEXT.confirmEndNote,
+          TEXT.confirmKeep,
+          () => model.cancelEndRound(),
+          TEXT.confirmEndYes,
+          () => model.confirmEndRound(),
+        );
+      } else if (want === 'new') {
+        overlay = dialog(
+          TEXT.confirmNewTitle,
+          TEXT.confirmNewNote,
+          TEXT.confirmKeep,
+          () => model.cancelNewRound(),
+          TEXT.confirmNewYes,
+          () => model.confirmNewRound(),
+        );
+      }
+      if (overlay) el.append(overlay);
+    }
   };
-  update();
 
   const el = screen(
     'home',
@@ -208,11 +273,13 @@ function home() {
         smallButton(TEXT.homeHistory, () => model.go('history')),
       ),
       plateSlot,
+      noticeSlot,
       spacer(),
       button(TEXT.homeStart, () => model.startHost(), true),
       button(TEXT.homeHaveSerial, () => model.startGuest()),
     ),
   );
+  update();
   return { el, update };
 }
 
@@ -230,6 +297,8 @@ function keyName(key) {
 function serial() {
   const value = h('div', { class: 'serial-value' });
   const errorSlot = h('div', { class: 'row' });
+  const actionSlot = h('div', { class: 'row' });
+  const confirm = button(TEXT.serialConfirm, () => model.submitCode(), true);
   let shownError = null;
 
   const update = () => {
@@ -243,7 +312,16 @@ function serial() {
       errorSlot.replaceChildren(...(line ? [line] : []));
       errorSlot.hidden = !line;
     }
+    // A stale serial offers to start a round of their own instead.
+    const offer = Boolean(state.codeError) && state.codeErrorAction === 'startHost';
+    if (offer !== !actionSlot.hidden) {
+      actionSlot.replaceChildren(...(offer ? [spacer(), smallButton(TEXT.serialStartHost, () => model.codeErrorAction())] : []));
+      actionSlot.hidden = !offer;
+    }
+    confirm.textContent = state.joining ? TEXT.serialChecking : TEXT.serialConfirm;
+    confirm.disabled = state.joining;
   };
+  actionSlot.hidden = true;
   update();
 
   // No text field, so no system keyboard; a hardware one still works.
@@ -270,6 +348,7 @@ function serial() {
         value,
       ),
       errorSlot,
+      actionSlot,
       spacer(),
       h(
         'div',
@@ -285,7 +364,7 @@ function serial() {
           key,
         )),
       ),
-      button(TEXT.serialConfirm, () => model.submitCode(), true),
+      confirm,
     ),
   );
   return { el, update, destroy: () => document.removeEventListener('keydown', onKey) };
@@ -335,7 +414,7 @@ function calibration() {
     h(
       'div',
       { class: 'hud' },
-      h('div', { class: 'row calib-top' }, track, iconButton('close', TEXT.close, () => model.go('home'))),
+      h('div', { class: 'row calib-top' }, track, iconButton('close', TEXT.close, () => model.closeCalibration())),
       card,
       spacer(),
       options,
@@ -430,24 +509,41 @@ function hold() {
 function receipt() {
   const actions = h('div', { class: 'receipt-actions' });
 
+  let shown = null;
   const update = () => {
     const handedOff = model.handedOff();
     const arrived = state.replyArrived !== null;
+    const answering = !arrived && model.answering();
+    // Rebuilt only when something on it changes, so a blinking line keeps
+    // its rhythm through the polling.
+    const signature = `${handedOff}|${arrived}|${answering}|${state.toast}`;
+    if (signature === shown) return;
+    shown = signature;
+    // With the pairing server, the result comes to the host on its own:
+    // there is no reply to type in.
     const next = arrived
       ? button(TEXT.receiptNextArrived, () => model.openArrivedReply(), true)
-      : button(TEXT.receiptNextHost, () => model.enterPeerCode(), true);
+      : !model.pairingServer && button(TEXT.receiptNextHost, () => model.enterPeerCode(), true);
+    const after = handedOff || arrived;
+    // Sharing sends the serial with a link; copying, the serial alone.
+    const share = model.canShare() && (after
+      ? button(TEXT.receiptShareAgain, () => model.shareCode())
+      : button(TEXT.receiptShare, () => model.shareCode(), true));
+    const copy = after || share
+      ? button(after ? TEXT.receiptCopyAgain : TEXT.receiptCopy, () => model.copyCode())
+      : button(TEXT.receiptCopy, () => model.copyCode(), true);
 
     actions.replaceChildren(
       ...[
         state.toast && toast(state.toast),
         arrived && toast(TEXT.receiptArrived, 'success'),
-        !arrived && handedOff && toast(TEXT.receiptWaiting, 'info', true),
-        // One button out: copying is the hand-off. After it, copying again
-        // steps down and the next step takes the white-hot button.
-        handedOff || arrived
-          ? button(TEXT.receiptCopyAgain, () => model.copyCode())
-          : button(TEXT.receiptCopy, () => model.copyCode(), true),
-        (handedOff || arrived) && next,
+        answering && toast(TEXT.receiptAnswering, 'info', true),
+        !arrived && !answering && handedOff && toast(TEXT.receiptWaiting, 'info', true),
+        // Handing the serial off comes first. After it, those step down and
+        // the next step, if any, takes the white-hot button.
+        share,
+        copy,
+        after && next,
       ].filter(Boolean),
     );
   };
@@ -531,7 +627,7 @@ function report({ archived = false, reducedMotion = false } = {}) {
     ? h('div', { class: 'row' }, iconButton('back', TEXT.back, () => model.go('history')), spacer(), chip(shown.pair, 'xs'))
     : h('div', { class: 'row top' }, chip('MATCH REPORT', 's'), spacer(), chip(shown.pair, 'xs'));
 
-  let dialog = null;
+  let confirmation = null;
   const el = screen(
     'report',
     h(
@@ -566,26 +662,19 @@ function report({ archived = false, reducedMotion = false } = {}) {
       bar.value.textContent = state.barsOn ? bar.metric.value : '0%';
       bar.fill.style.width = state.barsOn ? `${bar.metric.amount * 100}%` : '0';
     }
-    if (state.confirming && !dialog) {
-      dialog = h(
-        'div',
-        { class: 'overlay' },
-        h(
-          'div',
-          { class: 'dialog', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': TEXT.confirmTitle },
-          h('h2', { class: 'dialog-title' }, TEXT.confirmTitle),
-          h(
-            'div',
-            { class: 'dialog-actions' },
-            button(TEXT.confirmNo, () => model.cancelAgain()),
-            button(TEXT.confirmYes, () => model.again(), true),
-          ),
-        ),
+    if (state.confirming && !confirmation) {
+      confirmation = dialog(
+        TEXT.confirmTitle,
+        null,
+        TEXT.confirmNo,
+        () => model.cancelAgain(),
+        TEXT.confirmYes,
+        () => model.again(),
       );
-      el.append(dialog);
-    } else if (!state.confirming && dialog) {
-      dialog.remove();
-      dialog = null;
+      el.append(confirmation);
+    } else if (!state.confirming && confirmation) {
+      confirmation.remove();
+      confirmation = null;
     }
   };
   update();
@@ -700,6 +789,7 @@ function logState(entry) {
     case 'waiting': return TEXT.stateWaiting;
     case 'unread': return TEXT.stateUnread;
     case 'expired': return TEXT.stateExpired;
+    case 'ended': return TEXT.stateEnded;
     // Done entries saved before reports were kept have no score to show.
     default: return entry.report ? TEXT.stateScore(entry.report.score) : TEXT.statePaired;
   }
