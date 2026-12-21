@@ -309,6 +309,9 @@ button:focus-visible, [role="button"]:focus-visible {
   font-size: 12.5px;
 }
 
+/* Waiting on the pairing server. */
+.btn:disabled { opacity: 0.6; cursor: progress; }
+
 .icon-btn {
   position: relative;
   flex: none;
@@ -524,6 +527,14 @@ button:focus-visible, [role="button"]:focus-visible {
 
 /* 01b / 01c — the newest exchange still in flight. The marker sits inside
    the white line, not under it. */
+/* The plate, and under it the way to end a round that is still out. */
+.pending-slot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .pending {
   flex: none;
   width: 100%;
@@ -944,6 +955,13 @@ button:focus-visible, [role="button"]:focus-visible {
   margin: 0 0 10px;
   font-size: 20px;
   font-weight: 700;
+}
+
+.dialog-note {
+  margin: -2px 0 12px;
+  color: var(--on-plate-variant);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .dialog-actions {
