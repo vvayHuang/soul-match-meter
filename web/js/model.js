@@ -263,6 +263,14 @@ export function answering() {
   return Boolean(entry && answeringIds.has(entry.id));
 }
 
+// The receipt's round isn't open on the pairing server yet: the serial can't
+// be answered until it is (it keeps trying in the background).
+export function opening() {
+  if (!pairingServer) return false;
+  const entry = state.history.find((each) => each.serial === state.myCode && each.status === 'waiting');
+  return Boolean(entry && !entry.filed);
+}
+
 // Whether the receipt can open the system share sheet.
 export function canShare() {
   return typeof navigator.share === 'function';
@@ -808,7 +816,7 @@ async function endRound(id) {
   }
   if (pairingServer && entry.pairingId) {
     emit();
-    const answer = await Backend.cancel(entry.pairingId);
+    const answer = await Backend.cancel(entry.pairingId, true);
     if (answer === null) {
       showToast(TEXT.toastOffline);
       return false;
@@ -1044,6 +1052,7 @@ async function openRound(entry) {
     entry.pairingId = answer.id;
     entry.filed = true;
     commitHistory();
+    emit();
     // Ended while it was opening.
     if (entry.status !== 'waiting') Backend.cancel(answer.id);
     return;

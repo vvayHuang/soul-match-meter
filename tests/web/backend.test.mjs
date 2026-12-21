@@ -131,3 +131,64 @@ test('offline, rate-limited or down is worth another try; anything else is an an
   server([['/rest/v1/rpc/', () => json(200, { ok: false, error: 'ended' })]]);
   assert.deepEqual(await Backend.finish('r1', 'SM-800910'), { ok: false, error: 'ended' });
 });
+
+test('a failed sign-in is not tried again straight away', async () => {
+  globalThis.localStorage = storage();
+  const Backend = await load();
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    const seen = server([
+      ['/auth/v1/signup', () => json(429, { message: 'Request rate limit reached' })],
+    ]);
+    assert.equal(await Backend.create('SM-033000'), null);
+    assert.equal(seen.length, 1);
+    // In the background: nothing is sent while it waits, which grows.
+    now += 10_000;
+    assert.equal(await Backend.create('SM-033000'), null);
+    assert.equal(seen.length, 1);
+    now += 6_000;
+    assert.equal(await Backend.status('r1'), null);
+    assert.equal(seen.length, 2);
+    now += 20_000;
+    assert.equal(await Backend.status('r1'), null);
+    assert.equal(seen.length, 2, 'the second wait is 30 s');
+    // Someone pressing a button waits only 15 s.
+    now += 1_000;
+    assert.equal(await Backend.join('SM-033000'), null);
+    assert.equal(seen.length, 3);
+    // Once it works, the waiting is over.
+    server([
+      ['/auth/v1/signup', () => json(200, session(1))],
+      ['/rest/v1/rpc/', () => json(200, { ok: true, status: 'waiting' })],
+    ]);
+    now += 16_000;
+    assert.deepEqual(await Backend.join('SM-033000'), { ok: true, status: 'waiting' });
+    assert.deepEqual(await Backend.status('r1'), { ok: true, status: 'waiting' });
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('the server saying how long to wait is heeded in the background', async () => {
+  globalThis.localStorage = storage();
+  const Backend = await load();
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    const seen = server([
+      ['/auth/v1/signup', () => new Response('{}', { status: 429, headers: { 'Retry-After': '600' } })],
+    ]);
+    await Backend.create('SM-033000');
+    now += 5 * 60_000;
+    await Backend.create('SM-033000');
+    assert.equal(seen.length, 1);
+    now += 5 * 60_000 + 1;
+    await Backend.create('SM-033000');
+    assert.equal(seen.length, 2);
+  } finally {
+    Date.now = realNow;
+  }
+});

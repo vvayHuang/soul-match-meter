@@ -514,9 +514,10 @@ function receipt() {
     const handedOff = model.handedOff();
     const arrived = state.replyArrived !== null;
     const answering = !arrived && model.answering();
+    const opening = !arrived && model.opening();
     // Rebuilt only when something on it changes, so a blinking line keeps
     // its rhythm through the polling.
-    const signature = `${handedOff}|${arrived}|${answering}|${state.toast}`;
+    const signature = `${handedOff}|${arrived}|${answering}|${opening}|${state.toast}`;
     if (signature === shown) return;
     shown = signature;
     // With the pairing server, the result comes to the host on its own:
@@ -538,7 +539,8 @@ function receipt() {
         state.toast && toast(state.toast),
         arrived && toast(TEXT.receiptArrived, 'success'),
         answering && toast(TEXT.receiptAnswering, 'info', true),
-        !arrived && !answering && handedOff && toast(TEXT.receiptWaiting, 'info', true),
+        opening && toast(TEXT.receiptOpening, 'info', true),
+        !arrived && !answering && !opening && handedOff && toast(TEXT.receiptWaiting, 'info', true),
         // Handing the serial off comes first. After it, those step down and
         // the next step, if any, takes the white-hot button.
         share,
