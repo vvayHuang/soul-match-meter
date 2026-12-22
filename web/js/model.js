@@ -1286,6 +1286,8 @@ export function cancelAgain() {
   emit();
 }
 
+// 06's 再測一次: a new round as the one who measures first, straight into
+// the questions. Home asks first if a round of theirs is still waiting.
 export function again() {
   state.myCode = '';
   state.peerCode = null;
@@ -1295,6 +1297,7 @@ export function again() {
   state.input = '';
   state.confirming = false;
   go('home');
+  startHost();
 }
 
 // The exported image went out: shared, saved or downloaded.

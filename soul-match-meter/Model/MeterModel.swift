@@ -1402,6 +1402,8 @@ final class MeterModel {
         }
     }
 
+    /// 06's 再測一次: a new round as the one who measures first, straight
+    /// into the questions. Home asks first if a round of theirs is still waiting.
     func again() {
         myCode = ""
         peerCode = nil
@@ -1412,6 +1414,7 @@ final class MeterModel {
         input = ""
         confirming = false
         go(.home)
+        startHost()
     }
 
     // MARK: Persistence
