@@ -919,7 +919,9 @@ export function shareAgain(entry) {
 // nothing did.
 async function shareSerial(code) {
   const link = new URL(location.href);
-  link.search = `?s=${code}`;
+  // LINE opens links in its own browser unless told otherwise; elsewhere the
+  // extra parameter does nothing, and the page drops it once read.
+  link.search = `?s=${code}&openExternalBrowser=1`;
   link.hash = '';
   try {
     await navigator.share({ text: TEXT.shareText(code), url: link.toString() });

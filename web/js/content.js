@@ -200,7 +200,7 @@ export const TEXT = {
   receiptOpening: '正在連上配對伺服器……連上之前，對方還不能用這組序號。',
   receiptShare: '分享序號 · 傳給對方',
   receiptShareAgain: '再分享一次',
-  shareText: (code) => `來測我們的靈魂配對度。我的序號是 ${code}`,
+  shareText: (code) => `我測好了，序號 ${code}。點連結直接開始 👉`,
 
   // ReportScreen.swift
   reportExport: '匯出熱像報告',
