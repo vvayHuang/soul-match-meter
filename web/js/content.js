@@ -146,12 +146,16 @@ export const TEXT = {
 
   // CalibrationScreen.swift
   close: '關閉',
+  previousQuestion: '上一題',
 
   // HoldScreen.swift
   holdIdle: '按住',
   holdHolding: '別放',
   holdLocked: '好了',
   holdDropped: '手指離開就會冷掉，從 0.0s 重來。',
+  abandonTitle: '放棄這次測量？',
+  abandonYes: '放棄',
+  abandonNo: '繼續',
 
   // ReceiptScreen.swift
   receiptFootnote: '撕下，貼給對方。',

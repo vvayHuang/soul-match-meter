@@ -10,6 +10,12 @@ struct CalibrationScreen: View {
     var body: some View {
         HudScreen(preset: .calibration) {
             HStack(alignment: .center, spacing: 12) {
+                // Back a question, to change its answer. Kept in place on the
+                // first one, so the track doesn't shift.
+                IconButton(glyph: .back, label: "上一題") { model.previousQuestion() }
+                    .opacity(index > 0 ? 1 : 0)
+                    .disabled(index == 0)
+                    .accessibilityHidden(index == 0)
                 MetricTrack(progress: Double(index + 1) / Double(model.questions.count))
                     .animation(IR.hud(IR.durHover), value: index)
                 IconButton(glyph: .close, label: "關閉") { model.closeCalibration() }

@@ -100,6 +100,8 @@ export const state = {
   // whether starting over has to end the one still waiting first.
   confirmingEnd: null,
   confirmingNewRound: false,
+  // 04: whether dropping the measurement under way waits on an answer.
+  confirmingAbandon: false,
 };
 
 // Whether pairing goes through Supabase rather than the relay.
@@ -117,7 +119,8 @@ let bootTimer;
 let holdTimer;
 let lockTimer;
 let scoreTimer;
-let answerTimer;
+// Set while a picked answer settles before the next question.
+let answerTimer = null;
 let toastTimer;
 
 // Relay
@@ -318,6 +321,7 @@ export function go(next, report = null) {
   clearTimeout(lockTimer);
   clearInterval(scoreTimer);
   clearTimeout(answerTimer);
+  answerTimer = null;
   clearTimeout(toastTimer);
   state.screen = next;
   state.viewing = report;
@@ -330,6 +334,7 @@ export function go(next, report = null) {
   state.confirming = false;
   state.confirmingEnd = null;
   state.confirmingNewRound = false;
+  state.confirmingAbandon = false;
   if (next !== 'home') state.notice = '';
 
   if (next === 'boot') armBoot();
@@ -574,13 +579,14 @@ export function closeCalibration() {
 }
 
 export function pick(optionIndex) {
-  // One answer per question; a second tap while the first settles is ignored.
-  if (state.answers[state.questionIndex] !== null) return;
+  // A second tap while the first settles is ignored. A question already
+  // answered, come back to, takes a new answer.
+  if (answerTimer !== null) return;
   state.answers[state.questionIndex] = optionIndex;
   const wasLast = state.questionIndex >= questions().length - 1;
-  clearTimeout(answerTimer);
   // Long enough for the selected row to read as selected before moving on.
   answerTimer = setTimeout(() => {
+    answerTimer = null;
     if (wasLast) {
       go('hold');
     } else {
@@ -588,6 +594,16 @@ export function pick(optionIndex) {
       emit();
     }
   }, DUR_ADVANCE);
+  emit();
+}
+
+// Back a question, to change its answer: it shows what was picked, and a pick
+// moves on again. Also undoes a pick still settling.
+export function previousQuestion() {
+  if (state.questionIndex === 0) return;
+  clearTimeout(answerTimer);
+  answerTimer = null;
+  state.questionIndex -= 1;
   emit();
 }
 
@@ -728,6 +744,30 @@ export function endHold() {
   state.holdPct = 0;
   state.dropped = true;
   emit();
+}
+
+// 04's close asks before dropping the measurement. A press under way stops
+// without the cooled-off warning; 繼續 starts it over from 0.0s. Once the
+// reading locks there is nothing left to drop.
+export function askAbandon() {
+  if (state.holdPct >= 100) return;
+  clearInterval(holdTimer);
+  state.holding = false;
+  state.holdPct = 0;
+  state.dropped = false;
+  state.confirmingAbandon = true;
+  emit();
+}
+
+export function cancelAbandon() {
+  state.confirmingAbandon = false;
+  emit();
+}
+
+// Dropped: the same way out as closing the questions, so a guest gives the
+// host's round back.
+export function confirmAbandon() {
+  closeCalibration();
 }
 
 // MARK: Peer exchange
