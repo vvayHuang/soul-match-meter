@@ -287,6 +287,13 @@ export function pending() {
   return state.history.find((entry) => entry.status === 'waiting' || entry.status === 'unread') ?? null;
 }
 
+// Home's plate: the exchange still in flight, else a round that ran out its
+// 24 h unanswered, until another round takes its place on top.
+export function plate() {
+  const top = state.history[0];
+  return pending() ?? (top?.status === 'expired' ? top : null);
+}
+
 // Whether tapping a log entry leads anywhere (see `open`).
 export function canOpen(entry) {
   if (entry.status === 'waiting') return true;
@@ -764,6 +771,7 @@ export async function copyCode() {
   state.copied = true;
   // Once the reply is in, the entry holds the pair; nothing to log.
   if (state.replyArrived === null) logWaiting();
+  markHandedOff(code);
   showToast(written ? TEXT.toastCopied : TEXT.toastCopyFailed);
 }
 
@@ -771,19 +779,44 @@ export async function copyCode() {
 // this page with it filled in. Sharing it counts as handing it off.
 export async function shareCode() {
   const code = state.myCode;
+  if (!(await shareSerial(code))) return;
+  if (state.myCode !== code) return;
+  state.copied = true;
+  if (state.replyArrived === null) logWaiting();
+  markHandedOff(code);
+  emit();
+}
+
+// Home's 再傳一次, on a round already handed out. Without a share sheet the
+// receipt has the copy button.
+export function shareAgain(entry) {
+  if (canShare()) {
+    shareSerial(entry.serial);
+  } else {
+    open(entry);
+  }
+}
+
+// True when it went out: closed without sharing, or refused by the browser,
+// nothing did.
+async function shareSerial(code) {
   const link = new URL(location.href);
   link.search = `?s=${code}`;
   link.hash = '';
   try {
     await navigator.share({ text: TEXT.shareText(code), url: link.toString() });
+    return true;
   } catch {
-    // Closed without sharing, or the browser said no: nothing went out.
-    return;
+    return false;
   }
-  if (state.myCode !== code) return;
-  state.copied = true;
-  if (state.replyArrived === null) logWaiting();
-  emit();
+}
+
+// The serial went out: home's plate stops asking to hand it out.
+function markHandedOff(code) {
+  const entry = state.history.find((each) => each.serial === code && each.status === 'waiting');
+  if (!entry || entry.handedOff) return;
+  entry.handedOff = true;
+  commitHistory();
 }
 
 // MARK: Ending a round
@@ -848,8 +881,9 @@ function commitHistory() {
   saveHistory(state.history);
 }
 
-// Logs this measurement the first time it leaves the browser; its 24 h start
-// then.
+// Logs the host's measurement: with the pairing server as soon as it locks,
+// so its round can open; with the relay the first time it leaves the
+// browser. Its 24 h start then.
 function logWaiting() {
   if (state.history.some((entry) => entry.serial === state.myCode)) return;
   state.history.unshift({
@@ -865,6 +899,9 @@ function logWaiting() {
     filed: false,
     // The round on the pairing server, once it is open.
     pairingId: null,
+    // Whether the serial has left this browser, shared or copied. Home's
+    // plate tells a round still to hand out from one waiting on the guest.
+    handedOff: handedOff(),
   });
   commitHistory();
   lastFile = 0;
@@ -923,8 +960,8 @@ export function open(entry) {
   }
 }
 
-// Back to a handed-off measurement, waiting for the reply. The serial carries
-// the draw and the answers, so they come back out of it.
+// Back to a waiting receipt: still to hand out, or waiting for the reply. The
+// serial carries the draw and the answers, so they come back out of it.
 function restore(entry) {
   const reading = Codec.decode(entry.serial);
   if (!reading) return false;
@@ -936,7 +973,7 @@ function restore(entry) {
   state.snapshotPalette = entry.palette;
   state.myHeat = entry.heat;
   state.myKey = entry.key;
-  state.sent = true;
+  state.sent = entry.handedOff;
   state.copied = false;
   // Picked up from the log or from home's plate; back returns there.
   receiptOrigin = state.screen === 'history' ? 'history' : 'home';

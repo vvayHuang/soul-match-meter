@@ -52,6 +52,10 @@ export function loadHistory() {
         filed: entry.filed === true,
         // Its round on the pairing server (see backend.js), once open.
         pairingId: typeof entry.pairingId === 'string' ? entry.pairingId : null,
+        // Whether its serial has left this browser. Saved before it was kept:
+        // relay entries were logged once copied, and the first server ones
+        // can't tell, so neither asks to be handed out.
+        handedOff: entry.handedOff !== false,
       };
     });
   } catch {

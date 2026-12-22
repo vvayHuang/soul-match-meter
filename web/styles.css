@@ -527,7 +527,7 @@ button:focus-visible, [role="button"]:focus-visible {
 
 /* 01b / 01c — the newest exchange still in flight. The marker sits inside
    the white line, not under it. */
-/* The plate, and under it the way to end a round that is still out. */
+/* The plate, and under it what to do next: send the round again, end it, or start over. */
 .pending-slot {
   flex: none;
   display: flex;
@@ -553,6 +553,8 @@ button:focus-visible, [role="button"]:focus-visible {
 }
 
 .pending.unread .pending-inner { border-left-color: var(--success); }
+/* A round that ran out: plain plate, no marker. */
+.pending.expired .pending-inner { border-left: none; padding-left: 13px; }
 
 .pending-text {
   flex: 1;

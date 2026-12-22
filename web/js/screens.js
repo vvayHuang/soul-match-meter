@@ -168,29 +168,39 @@ function boot({ reducedMotion }) {
 // enter a peer serial.
 
 // 01b / 01c — the newest exchange still in flight, one tap from where it left
-// off: info while the reply is out, success once it's in.
+// off: info while it waits (to be handed out, or on the reply), success once
+// the reply is in. A round that ran out is plain plate, data only: nothing to
+// pick up, the button under it starts over.
 function pendingPlate(entry) {
   const waiting = entry.status === 'waiting';
+  const expired = entry.status === 'expired';
+  let label = TEXT.pendingUnread;
+  if (waiting) label = entry.handedOff ? TEXT.pendingWaiting : TEXT.pendingUnsent;
+  if (expired) label = TEXT.pendingExpired;
+  let hint = TEXT.hintUnread;
+  if (waiting) hint = entry.handedOff ? TEXT.hintWaiting : TEXT.hintUnsent;
+  const inner = h(
+    'div',
+    { class: 'pending-inner' },
+    h(
+      'div',
+      { class: 'pending-text' },
+      h('span', { class: 'pending-serial' }, entry.serial),
+      h('span', { class: 'pending-label' }, label),
+    ),
+    waiting && h('span', { class: 'pending-hours' }, TEXT.hoursLeft(model.hoursLeft(entry))),
+    !expired && h('i', { class: 'triangle', 'aria-hidden': 'true' }),
+  );
+  if (expired) return h('div', { class: 'pending expired' }, inner);
   return h(
     'button',
     {
       class: `pending press${waiting ? '' : ' unread'}`,
       type: 'button',
-      title: waiting ? TEXT.hintWaiting : TEXT.hintUnread,
+      title: hint,
       onclick: () => model.open(entry),
     },
-    h(
-      'div',
-      { class: 'pending-inner' },
-      h(
-        'div',
-        { class: 'pending-text' },
-        h('span', { class: 'pending-serial' }, entry.serial),
-        h('span', { class: 'pending-label' }, waiting ? TEXT.pendingWaiting : TEXT.pendingUnread),
-      ),
-      waiting && h('span', { class: 'pending-hours' }, TEXT.hoursLeft(model.hoursLeft(entry))),
-      h('i', { class: 'triangle', 'aria-hidden': 'true' }),
-    ),
+    inner,
   );
 }
 
@@ -202,20 +212,28 @@ function home() {
   let shownDialog = null;
   let overlay = null;
   const update = () => {
-    const entry = model.pending();
-    const plate = entry ? `${entry.id}:${entry.status}:${model.hoursLeft(entry)}` : '';
+    const entry = model.plate();
+    const plate = entry ? `${entry.id}:${entry.status}:${entry.handedOff}:${model.hoursLeft(entry)}` : '';
     if (plate !== shownPlate) {
       shownPlate = plate;
       plateSlot.replaceChildren(...(entry ? [
         pendingPlate(entry),
-        // A round still out can be ended from here.
+        // A round still out can be sent again or ended from here; one that
+        // ran out starts over with someone else.
         entry.status === 'waiting' && h(
+          'div',
+          { class: 'row home-tools' },
+          spacer(),
+          entry.handedOff && smallButton(TEXT.shareAgain, () => model.shareAgain(entry)),
+          smallButton(TEXT.endRound, () => model.askEndRound(entry)),
+        ),
+        entry.status === 'expired' && h(
           'div',
           { class: 'row' },
           spacer(),
-          smallButton(TEXT.endRound, () => model.askEndRound(entry)),
+          smallButton(TEXT.measureAgain, () => model.startHost()),
         ),
-      ] : []));
+      ].filter(Boolean) : []));
       plateSlot.hidden = !entry;
     }
     if (state.notice !== shownNotice) {
