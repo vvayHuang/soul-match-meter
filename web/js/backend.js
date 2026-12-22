@@ -139,6 +139,12 @@ async function signInNow() {
   return next.access_token;
 }
 
+// Someone pressed 重試: a sign-in that failed waits only as long as it would
+// for a pressed button, not the whole backoff.
+export function hurry() {
+  signInWait.until = Math.min(signInWait.until, signInWait.at + FIRST_WAIT_MS);
+}
+
 function token(pressed = false) {
   signingIn ??= signIn(pressed).finally(() => {
     signingIn = null;

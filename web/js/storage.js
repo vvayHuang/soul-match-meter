@@ -150,3 +150,23 @@ export function saveSettings(settings) {
     // Nowhere to keep them; they hold until the page closes.
   }
 }
+
+// Whether the first run's introduction has been shown (or skipped).
+const INTRO_KEY = 'meter.intro.web.v1';
+
+export function loadIntroSeen() {
+  try {
+    return localStorage.getItem(INTRO_KEY) === '1';
+  } catch {
+    // Nowhere to read it from: don't show it on every visit.
+    return true;
+  }
+}
+
+export function saveIntroSeen() {
+  try {
+    localStorage.setItem(INTRO_KEY, '1');
+  } catch {
+    // Nowhere to keep it; it holds until the page closes.
+  }
+}

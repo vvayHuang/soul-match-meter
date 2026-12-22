@@ -18,7 +18,8 @@ import { computeReport } from './report.js';
 import * as Codec from './serial-codec.js';
 import * as Shutter from './shutter.js';
 import {
-  FACTORY_SETTINGS, loadHistory, loadSettings, loadUnsentReply, saveHistory, saveSettings, saveUnsentReply,
+  FACTORY_SETTINGS, loadHistory, loadIntroSeen, loadSettings, loadUnsentReply, saveHistory, saveIntroSeen,
+  saveSettings, saveUnsentReply,
 } from './storage.js';
 
 // How long a handed-off serial stays answerable.
@@ -100,16 +101,27 @@ export const state = {
   // whether starting over has to end the one still waiting first.
   confirmingEnd: null,
   confirmingNewRound: false,
+  // Home: whether joining someone else's round has to end the one still
+  // waiting first.
+  confirmingJoin: false,
   // 04: whether dropping the measurement under way waits on an answer.
   confirmingAbandon: false,
+  // The pairing server didn't answer the last try (offline, or it is down).
+  // Shown, with a way to try again, while something is waiting on it.
+  offline: false,
 };
 
 // Whether pairing goes through Supabase rather than the relay.
 export const pairingServer = Backend.enabled;
 
 let reducedMotion = false;
-// Digits from a `?s=` link, held until the boot sequence hands over.
+// Digits from a `?s=` link, held until the boot sequence (and the first
+// run's introduction) hands over.
 let linkDigits = null;
+// Digits from a link, held while home asks about a round still waiting.
+let joinDigits = null;
+// Whether the first run's introduction is still to be shown.
+let introPending = false;
 // Where the receipt's back button leads: the log when the receipt was
 // reopened from it, home otherwise.
 let receiptOrigin = 'home';
@@ -133,6 +145,8 @@ let asking = false;
 // A waiting host's key the relay hasn't taken yet is retried the same way.
 let lastFile = 0;
 let filing = false;
+// A guest's finished round is on its way to the server right now.
+let sendingReply = false;
 // How many times fetching a reply's grid has failed, by entry id.
 const heatTries = new Map();
 // Ids of waiting entries whose guest is measuring right now.
@@ -152,6 +166,9 @@ export function init(options = {}) {
   reducedMotion = Boolean(options.reducedMotion);
   linkDigits = options.linkDigits ?? null;
   state.history = loadHistory();
+  // Someone who has measured here before has already found their way.
+  if (state.history.length > 0) saveIntroSeen();
+  introPending = !loadIntroSeen();
   Object.assign(state, loadSettings());
   Camera.setPalette(state.palette);
   // Past 24 h the host's serial has expired; there is no one left to send to.
@@ -274,6 +291,23 @@ export function opening() {
   return Boolean(entry && !entry.filed);
 }
 
+// Something is waiting on the pairing server: a round to open or to ask
+// after, or a guest's finished round to send.
+function awaitingServer() {
+  if (!pairingServer) return false;
+  return Boolean(unsentReply?.pairing) || state.history.some((entry) => entry.status === 'waiting');
+}
+
+// 網路不穩，重試中: the server didn't answer, and something is waiting on it.
+export function retrying() {
+  return state.offline && awaitingServer();
+}
+
+// The guest's finished round hasn't reached the server yet, for want of an answer.
+export function replyStuck() {
+  return state.offline && Boolean(unsentReply?.pairing);
+}
+
 // Whether the receipt can open the system share sheet.
 export function canShare() {
   return typeof navigator.share === 'function';
@@ -334,6 +368,8 @@ export function go(next, report = null) {
   state.confirming = false;
   state.confirmingEnd = null;
   state.confirmingNewRound = false;
+  state.confirmingJoin = false;
+  joinDigits = null;
   state.confirmingAbandon = false;
   if (next !== 'home') state.notice = '';
 
@@ -351,8 +387,13 @@ function armBoot() {
 }
 
 // Leaves the boot screen for home — or, when the page was opened from a
-// shared link, for wherever that serial belongs.
+// shared link, for wherever that serial belongs. The first run shows the
+// introduction in between.
 export function finishBoot() {
+  if (introPending) {
+    go('intro');
+    return;
+  }
   if (linkDigits === null) {
     go('home');
     return;
@@ -360,6 +401,14 @@ export function finishBoot() {
   const digits = linkDigits;
   linkDigits = null;
   openLink(digits);
+}
+
+// The introduction's 開始 or 略過: it is shown once, then on to where the
+// boot sequence was going.
+export function finishIntro() {
+  introPending = false;
+  saveIntroSeen();
+  finishBoot();
 }
 
 // A serial that arrived in the URL. When it answers a draw this browser is
@@ -378,18 +427,14 @@ function openLink(digits) {
   if (waiting) {
     restore(waiting);
     state.codeError = '';
-  } else {
-    state.mode = 'guest';
-    state.peerCode = null;
-    state.pairingId = null;
-    state.myCode = '';
-    state.sent = false;
-    state.copied = false;
-    state.codeError = '';
+    state.codeErrorAction = null;
+    state.input = digits;
+    go('serial');
+    return;
   }
-  state.codeErrorAction = null;
-  state.input = digits;
-  go('serial');
+  // An invitation. Home asks first if a round of this browser's own is still out.
+  go('home');
+  startGuest(digits);
 }
 
 function sameSet(a, b) {
@@ -437,14 +482,45 @@ function beginHost() {
   go('calibration');
 }
 
-export function startGuest() {
+// Joining someone else's round while one of this browser's own is still out
+// asks first, then ends it (see `confirmJoin`). `digits` come from a link.
+export function startGuest(digits = null) {
+  if (state.history.some((entry) => entry.status === 'waiting')) {
+    joinDigits = digits;
+    state.confirmingJoin = true;
+    emit();
+    return;
+  }
+  beginGuest(digits);
+}
+
+export async function confirmJoin() {
+  const waiting = state.history.find((entry) => entry.status === 'waiting');
+  const digits = joinDigits;
+  joinDigits = null;
+  state.confirmingJoin = false;
+  if (waiting && !(await endRound(waiting.id))) return;
+  // Something else came up while it was being ended.
+  if (state.screen !== 'home') return;
+  beginGuest(digits);
+}
+
+export function cancelJoin() {
+  joinDigits = null;
+  state.confirmingJoin = false;
+  emit();
+}
+
+// Serial entry as a guest, with a link's digits filled in. Nothing starts
+// until the serial is confirmed.
+function beginGuest(digits = null) {
   state.mode = 'guest';
   state.peerCode = null;
   state.pairingId = null;
   state.myCode = '';
   state.sent = false;
   state.copied = false;
-  state.input = '';
+  state.input = digits ?? '';
   state.codeError = '';
   state.codeErrorAction = null;
   go('serial');
@@ -545,6 +621,7 @@ async function joinRound(code) {
   state.codeError = '';
   emit();
   const answer = await Backend.join(code);
+  heard(answer);
   state.joining = false;
   // Typed over or left while it was being checked.
   if (state.screen !== 'serial' || Codec.PREFIX + state.input !== code) {
@@ -722,6 +799,7 @@ async function finishRound() {
 // the answer is still out: it is retried), 'ended' when the host ended the
 // round first, 'used' when someone else took it.
 function settleFinish(sending, answer) {
+  heard(answer);
   if (answer === null) return 'report';
   if (unsentReply === sending) setUnsentReply(null);
   if (answer.ok) {
@@ -890,6 +968,7 @@ async function endRound(id) {
   if (pairingServer && entry.pairingId) {
     emit();
     const answer = await Backend.cancel(entry.pairingId, true);
+    heard(answer);
     if (answer === null) {
       showToast(TEXT.toastOffline);
       return false;
@@ -1036,16 +1115,42 @@ function setUnsentReply(reply) {
   saveUnsentReply(reply);
 }
 
+// Whether the pairing server answered: null is no answer (offline, or it is
+// down); anything else, even a refusal, means it can be reached.
+function heard(answer) {
+  const offline = answer === null;
+  if (state.offline === offline) return;
+  state.offline = offline;
+  emit();
+}
+
+// 網路不穩's 重試: everything waiting on the server goes now, instead of at
+// the next turn of the background timers. A sign-in that failed waits only
+// as long as it would for a pressed button.
+export function retryNow() {
+  if (!pairingServer) return;
+  Backend.hurry();
+  lastFile = 0;
+  lastAsk = 0;
+  lastSend = 0;
+  tickRelay();
+}
+
 // Runs once a second: pushes a guest's reply out, and asks after the host's
 // waiting serials.
 function tickRelay() {
   const now = Date.now();
 
-  if (unsentReply?.pairing && now - lastSend >= RESEND_MS) {
+  if (unsentReply?.pairing && !sendingReply && now - lastSend >= RESEND_MS) {
     lastSend = now;
     const sending = unsentReply;
     if (pairingServer) {
-      Backend.finish(sending.pairing, sending.guest, sending.heat ?? null).then((answer) => settleFinish(sending, answer));
+      sendingReply = true;
+      Backend.finish(sending.pairing, sending.guest, sending.heat ?? null)
+        .then((answer) => settleFinish(sending, answer))
+        .finally(() => {
+          sendingReply = false;
+        });
     } else {
       // Set up through the pairing server, which has since been switched off.
       setUnsentReply(null);
@@ -1124,6 +1229,7 @@ function tickRelay() {
 // has open already is minted again, while it is still only on this screen.
 async function openRound(entry) {
   const answer = await Backend.create(entry.serial, entry.heat);
+  heard(answer);
   if (answer === null) return;
   if (answer.ok) {
     entry.pairingId = answer.id;
@@ -1163,6 +1269,7 @@ function askServer(waiting, now) {
   Promise.all(
     entries.map(async (entry) => {
       const answer = await Backend.status(entry.pairingId);
+      heard(answer);
       if (answer === null || entry.status !== 'waiting') return;
       const status = answer.ok ? answer.status : 'expired';
       if (status === 'done') {

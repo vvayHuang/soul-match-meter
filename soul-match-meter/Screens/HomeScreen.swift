@@ -41,6 +41,10 @@ struct HomeScreen: View {
                 }
             }
 
+            if model.retrying {
+                OfflineRow { model.retryNow() }
+            }
+
             if !model.notice.isEmpty {
                 HudToast(tone: .info, message: model.notice)
             }
@@ -77,10 +81,22 @@ struct HomeScreen: View {
                         onConfirm: { model.confirmNewRound() }
                     )
                 )
+            } else if model.confirmingJoin {
+                dialog(
+                    ConfirmDialog(
+                        title: "要放棄上一輪嗎？",
+                        note: "你的上一輪還在等對方。加入別人的這一輪，會先把它結束。",
+                        confirmLabel: "放棄上一輪",
+                        cancelLabel: "先不要",
+                        onCancel: { model.confirmingJoin = false },
+                        onConfirm: { model.confirmJoin() }
+                    )
+                )
             }
         }
         .animation(IR.uiCurveFast, value: model.confirmingEnd)
         .animation(IR.uiCurveFast, value: model.confirmingNewRound)
+        .animation(IR.uiCurveFast, value: model.confirmingJoin)
     }
 
     /// The same scrim and placement as the report's 再測一次 question.

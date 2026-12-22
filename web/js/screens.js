@@ -5,7 +5,7 @@
 // built once when the screen opens, `update` patches it when the model
 // changes, `destroy` drops whatever the screen set going.
 
-import { TEXT } from './content.js';
+import { INTRO, TEXT } from './content.js';
 import { deliver, renderReport } from './export.js';
 import * as model from './model.js';
 import { PALETTES, cssStops } from './palette.js';
@@ -70,6 +70,17 @@ function dialog(title, note, keepLabel, onKeep, goLabel, onGo) {
       note && h('p', { class: 'dialog-note' }, note),
       h('div', { class: 'dialog-actions' }, button(keepLabel, onKeep), button(goLabel, onGo, true)),
     ),
+  );
+}
+
+// 網路不穩，重試中, and a way to try now instead of at the next turn of the
+// background retries.
+function offlineRow() {
+  return h(
+    'div',
+    { class: 'row offline-row' },
+    toast(TEXT.offlineRetrying, 'error', true),
+    smallButton(TEXT.offlineRetry, () => model.retryNow()),
   );
 }
 
@@ -204,10 +215,54 @@ function pendingPlate(entry) {
   );
 }
 
+// MARK: First run — who measures first and what the serial is for, a card at
+// a time. Shown once, before home; 略過 or the last card's 開始 moves on.
+
+function intro() {
+  let index = 0;
+  const count = chip('', 's');
+  const number = h('div', { class: 'intro-number' });
+  const title = h('div', { class: 'panel-title' });
+  const note = h('div', { class: 'panel-note' });
+  const last = () => index === INTRO.length - 1;
+  const next = button('', () => {
+    if (last()) {
+      model.finishIntro();
+      return;
+    }
+    index += 1;
+    show();
+  }, true);
+  function show() {
+    const card = INTRO[index];
+    count.textContent = TEXT.introChip(index + 1, INTRO.length);
+    number.textContent = String(index + 1).padStart(2, '0');
+    title.textContent = card.title;
+    note.textContent = card.note;
+    next.textContent = last() ? TEXT.introDone : TEXT.introNext;
+  }
+  show();
+
+  const el = screen(
+    'intro',
+    h(
+      'div',
+      { class: 'hud' },
+      h('div', { class: 'row' }, count, spacer(), smallButton(TEXT.introSkip, () => model.finishIntro())),
+      spacer(),
+      h('div', { class: 'plate intro-card', 'aria-live': 'polite' }, number, title, note),
+      next,
+    ),
+  );
+  return { el };
+}
+
 function home() {
   const plateSlot = h('div', { class: 'pending-slot' });
+  const offlineSlot = h('div', { class: 'pending-slot' });
   const noticeSlot = h('div', { class: 'row' });
   let shownPlate = null;
+  let shownOffline = null;
   let shownNotice = null;
   let shownDialog = null;
   let overlay = null;
@@ -236,6 +291,12 @@ function home() {
       ].filter(Boolean) : []));
       plateSlot.hidden = !entry;
     }
+    const offline = model.retrying();
+    if (offline !== shownOffline) {
+      shownOffline = offline;
+      offlineSlot.replaceChildren(...(offline ? [offlineRow()] : []));
+      offlineSlot.hidden = !offline;
+    }
     if (state.notice !== shownNotice) {
       shownNotice = state.notice;
       const line = shownNotice ? toast(shownNotice, 'info') : null;
@@ -243,7 +304,10 @@ function home() {
       noticeSlot.replaceChildren(...(line ? [line] : []));
       noticeSlot.hidden = !line;
     }
-    const want = state.confirmingEnd ? 'end' : (state.confirmingNewRound ? 'new' : null);
+    let want = null;
+    if (state.confirmingEnd) want = 'end';
+    else if (state.confirmingNewRound) want = 'new';
+    else if (state.confirmingJoin) want = 'join';
     if (want !== shownDialog) {
       shownDialog = want;
       overlay?.remove();
@@ -265,6 +329,15 @@ function home() {
           () => model.cancelNewRound(),
           TEXT.confirmNewYes,
           () => model.confirmNewRound(),
+        );
+      } else if (want === 'join') {
+        overlay = dialog(
+          TEXT.confirmJoinTitle,
+          TEXT.confirmJoinNote,
+          TEXT.confirmKeep,
+          () => model.cancelJoin(),
+          TEXT.confirmJoinYes,
+          () => model.confirmJoin(),
         );
       }
       if (overlay) el.append(overlay);
@@ -291,6 +364,7 @@ function home() {
         smallButton(TEXT.homeHistory, () => model.go('history')),
       ),
       plateSlot,
+      offlineSlot,
       noticeSlot,
       spacer(),
       button(TEXT.homeStart, () => model.startHost(), true),
@@ -556,9 +630,11 @@ function receipt() {
     const arrived = state.replyArrived !== null;
     const answering = !arrived && model.answering();
     const opening = !arrived && model.opening();
+    // The server isn't answering: that says more than how the round stood.
+    const retrying = !arrived && model.retrying();
     // Rebuilt only when something on it changes, so a blinking line keeps
     // its rhythm through the polling.
-    const signature = `${handedOff}|${arrived}|${answering}|${opening}|${state.toast}`;
+    const signature = `${handedOff}|${arrived}|${answering}|${opening}|${retrying}|${state.toast}`;
     if (signature === shown) return;
     shown = signature;
     // With the pairing server, the result comes to the host on its own:
@@ -579,9 +655,10 @@ function receipt() {
       ...[
         state.toast && toast(state.toast),
         arrived && toast(TEXT.receiptArrived, 'success'),
-        answering && toast(TEXT.receiptAnswering, 'info', true),
-        opening && toast(TEXT.receiptOpening, 'info', true),
-        !arrived && !answering && !opening && handedOff && toast(TEXT.receiptWaiting, 'info', true),
+        retrying && offlineRow(),
+        !retrying && answering && toast(TEXT.receiptAnswering, 'info', true),
+        !retrying && opening && toast(TEXT.receiptOpening, 'info', true),
+        !retrying && !arrived && !answering && !opening && handedOff && toast(TEXT.receiptWaiting, 'info', true),
         // Handing the serial off comes first. After it, those step down and
         // the next step, if any, takes the white-hot button.
         share,
@@ -670,6 +747,10 @@ function report({ archived = false, reducedMotion = false } = {}) {
     ? h('div', { class: 'row' }, iconButton('back', TEXT.back, () => model.go('history')), spacer(), chip(shown.pair, 'xs'))
     : h('div', { class: 'row top' }, chip('MATCH REPORT', 's'), spacer(), chip(shown.pair, 'xs'));
 
+  // The guest's finished round hasn't reached the server yet.
+  const offlineSlot = h('div', { class: 'pending-slot' });
+  let shownOffline = null;
+
   let confirmation = null;
   const el = screen(
     'report',
@@ -689,6 +770,7 @@ function report({ archived = false, reducedMotion = false } = {}) {
         h('div', { class: 'plate report-detail' }, h('h1', { class: 'report-title' }, shown.title), bars.map((bar) => bar.el)),
       ),
       spacer(),
+      offlineSlot,
       exportButton,
       !archived && button(TEXT.reportAgain, () => model.askAgain(), true),
     ),
@@ -698,6 +780,12 @@ function report({ archived = false, reducedMotion = false } = {}) {
     if (shown.peerHeat !== drawnPeer) {
       drawnPeer = shown.peerHeat;
       image = drawImage(0);
+    }
+    const offline = !archived && model.replyStuck();
+    if (offline !== shownOffline) {
+      shownOffline = offline;
+      offlineSlot.replaceChildren(...(offline ? [offlineRow()] : []));
+      offlineSlot.hidden = !offline;
     }
     exportButton.textContent = state.shared ? TEXT.reportExported : TEXT.reportExport;
     score.textContent = String(state.scoreAnim ?? shown.score);
@@ -928,6 +1016,7 @@ function history() {
 
 export const SCREENS = {
   boot,
+  intro,
   home,
   serial,
   calibration,
@@ -945,6 +1034,8 @@ export const SCREENS = {
 
 export const FIELDS = {
   boot: null,
+  // A still, not the feed: the cards are for reading, not aiming.
+  intro: { image: 'ir-scene', midStop: 46 },
   home: { image: 'ir-scene', midStop: 46, live: true },
   serial: { image: 'ir-scene-empty', midStop: 44, live: true },
   calibration: { image: 'ir-scene-solo', midStop: 46, live: true },
@@ -963,6 +1054,7 @@ export const FIELDS = {
 
 const INDEX = [
   ['boot', '00', '開機動畫', 'BOOT'],
+  ['intro', '00b', '第一次使用說明', 'GUIDE'],
   ['home', '01', '待機觀景窗', 'HOME'],
   ['serial', '02', '輸入對方序號', 'SERIAL'],
   ['calibration', '03', '校正問題 ×3', 'CALIB'],

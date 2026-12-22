@@ -26,6 +26,9 @@ struct ReceiptScreen: View {
 
             if model.replyArrived != nil {
                 HudToast(tone: .success, message: "對方已回傳。")
+            } else if model.retrying {
+                // The server isn't answering: that says more than how the round stood.
+                OfflineRow { model.retryNow() }
             } else if model.answering {
                 HudToast(tone: .info, message: "對方正在測量……", blink: true)
             } else if model.opening {

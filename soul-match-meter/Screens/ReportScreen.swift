@@ -22,6 +22,11 @@ struct ReportScreen: View {
 
             Spacer(minLength: 0)
 
+            // The guest's finished round hasn't reached the server yet.
+            if !archived && model.replyStuck {
+                OfflineRow { model.retryNow() }
+            }
+
             HudButton(title: model.shared ? "已匯出 · 再匯出一次" : "匯出熱像報告") {
                 exportReport()
             }

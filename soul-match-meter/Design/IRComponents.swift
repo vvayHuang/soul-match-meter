@@ -740,6 +740,19 @@ struct HudToast: View {
     }
 }
 
+/// 網路不穩，重試中 and a way to try now instead of at the next turn of the
+/// background retries.
+struct OfflineRow: View {
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HudToast(tone: .error, message: "網路不穩，重試中", blink: true)
+            HudButton(title: "重試", size: .small, action: retry)
+        }
+    }
+}
+
 /// 1s / 1.4s blinks are the only attention device; there is no spinner.
 /// Stepped, not faded: lit for 60% of the period, at .45 for the rest.
 struct Blink: ViewModifier {
