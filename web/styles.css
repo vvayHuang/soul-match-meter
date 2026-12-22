@@ -939,6 +939,8 @@ button:focus-visible, [role="button"]:focus-visible {
 .overlay {
   position: absolute;
   inset: 0;
+  /* Over the hold screen's crosshair dot, which sits at 1. */
+  z-index: 2;
   display: grid;
   align-items: center;
   padding: var(--screen-inset);

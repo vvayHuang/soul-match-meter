@@ -32,6 +32,11 @@ struct HoldScreen: View {
                 ReadoutChip(text: tempLabel, tone: .hot)
                 Spacer(minLength: 0)
                 ReadoutChip(text: "\(locked ? "DONE" : "MEASURING")\nHOLD", size: .xs)
+                // Dropping the measurement asks first. Gone once the reading locks.
+                IconButton(glyph: .close, label: "關閉") { model.askAbandon() }
+                    .opacity(locked ? 0 : 1)
+                    .disabled(locked)
+                    .accessibilityHidden(locked)
             }
 
             BigReadout(value: secondsLabel, unitLine: totalLabel)
@@ -78,5 +83,22 @@ struct HoldScreen: View {
                 .padding(.trailing, IR.screenInset)
                 .padding(.top, 96)
         }
+        .overlay {
+            if model.confirmingAbandon {
+                ZStack {
+                    Color(hex: 0x04060E, alpha: 0.78).ignoresSafeArea()
+
+                    ConfirmDialog(
+                        title: "放棄這次測量？",
+                        confirmLabel: "放棄",
+                        cancelLabel: "繼續",
+                        onCancel: { model.confirmingAbandon = false },
+                        onConfirm: { model.confirmAbandon() }
+                    )
+                    .padding(IR.screenInset)
+                }
+            }
+        }
+        .animation(IR.uiCurveFast, value: model.confirmingAbandon)
     }
 }

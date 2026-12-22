@@ -394,6 +394,9 @@ function calibration() {
   const fill = h('i');
   const card = h('div', { class: 'row' });
   const options = h('div', { class: 'options' });
+  // Back a question, to change its answer. Kept in place on the first one,
+  // so the track doesn't shift.
+  const back = iconButton('back', TEXT.previousQuestion, () => model.previousQuestion());
   let shownIndex = -1;
 
   const update = () => {
@@ -401,6 +404,7 @@ function calibration() {
     const index = Math.min(state.questionIndex, all.length - 1);
     const question = all[index];
     fill.style.width = `${((index + 1) / all.length) * 100}%`;
+    back.style.visibility = index > 0 ? '' : 'hidden';
 
     if (index !== shownIndex) {
       shownIndex = index;
@@ -432,7 +436,7 @@ function calibration() {
     h(
       'div',
       { class: 'hud' },
-      h('div', { class: 'row calib-top' }, track, iconButton('close', TEXT.close, () => model.closeCalibration())),
+      h('div', { class: 'row calib-top' }, back, track, iconButton('close', TEXT.close, () => model.closeCalibration())),
       card,
       spacer(),
       options,
@@ -453,7 +457,10 @@ function hold() {
   const marker = h('i', { class: 'scale-marker' });
   const target = h('div', { class: 'hold-target', role: 'button', tabindex: '0' });
   const wrap = h('div', { class: 'hold-wrap' }, h('i', { class: 'hold-ring' }), target);
+  // Dropping the measurement asks first. Gone once the reading locks.
+  const close = iconButton('close', TEXT.close, () => model.askAbandon());
   let shownDropped = false;
+  let confirmation = null;
 
   // Pressing is the whole interaction. Lifting, leaving the target or having
   // the touch taken away all let go.
@@ -489,6 +496,7 @@ function hold() {
     seconds.textContent = `${(fraction * state.holdSeconds).toFixed(1)}s`;
     unit.textContent = `/ ${state.holdSeconds.toFixed(1)}s · ${phase}`;
     crosshair.classList.toggle('locked', locked);
+    close.style.visibility = locked ? 'hidden' : '';
     wrap.classList.toggle('holding', state.holding);
     target.textContent = locked ? TEXT.holdLocked : (state.holding ? TEXT.holdHolding : TEXT.holdIdle);
     // The marker rides up the 230px ramp, centred on its 12px height.
@@ -501,16 +509,30 @@ function hold() {
       droppedSlot.replaceChildren(...(line ? [line] : []));
       droppedSlot.hidden = !line;
     }
+
+    if (state.confirmingAbandon && !confirmation) {
+      confirmation = dialog(
+        TEXT.abandonTitle,
+        null,
+        TEXT.abandonNo,
+        () => model.cancelAbandon(),
+        TEXT.abandonYes,
+        () => model.confirmAbandon(),
+      );
+      el.append(confirmation);
+    } else if (!state.confirmingAbandon && confirmation) {
+      confirmation.remove();
+      confirmation = null;
+    }
   };
   droppedSlot.hidden = true;
-  update();
 
   const el = screen(
     'hold',
     h(
       'div',
       { class: 'hud fixed' },
-      h('div', { class: 'row top' }, temp, spacer(), status),
+      h('div', { class: 'row top' }, temp, spacer(), status, close),
       h('div', { class: 'big' }, seconds, unit),
       h('div', { class: 'crosshair-area' }, crosshair),
       droppedSlot,
@@ -519,6 +541,7 @@ function hold() {
     ),
     h('div', { class: 'scale', 'aria-hidden': 'true' }, marker, h('div', { class: 'scale-ramp' })),
   );
+  update();
   return { el, update };
 }
 

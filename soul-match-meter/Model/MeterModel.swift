@@ -308,6 +308,8 @@ final class MeterModel {
     /// Home's questions: end this waiting round, or end it to start another.
     var confirmingEnd: HistoryEntry.ID?
     var confirmingNewRound = false
+    /// 04: whether dropping the measurement under way waits on an answer.
+    var confirmingAbandon = false
     /// A line on home about the round just left: the host ended it, or
     /// someone else got there first.
     var notice = ""
@@ -317,6 +319,7 @@ final class MeterModel {
     private var bootTask: Task<Void, Never>?
     private var holdTask: Task<Void, Never>?
     private var scoreTask: Task<Void, Never>?
+    /// Set while a picked answer settles before the next question.
     private var answerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -574,6 +577,7 @@ final class MeterModel {
         confirming = false
         confirmingEnd = nil
         confirmingNewRound = false
+        confirmingAbandon = false
         if next != .home { notice = "" }
 
         switch next {
@@ -597,6 +601,7 @@ final class MeterModel {
         holdTask?.cancel()
         scoreTask?.cancel()
         answerTask?.cancel()
+        answerTask = nil
     }
 
     /// The boot sequence runs 2.4 s; with reduced motion it holds its last
@@ -775,21 +780,31 @@ final class MeterModel {
     }
 
     func pick(option index: Int) {
-        // One answer per question; a second tap while the first settles is ignored.
-        guard answers[questionIndex] == nil else { return }
+        // A second tap while the first settles is ignored. A question already
+        // answered, come back to, takes a new answer.
+        guard answerTask == nil else { return }
         answers[questionIndex] = index
         let wasLast = questionIndex >= questions.count - 1
-        answerTask?.cancel()
         answerTask = Task { [weak self] in
             // Long enough for the selected row to read as selected before moving on.
             try? await Task.sleep(for: .seconds(IR.durAdvance))
             guard !Task.isCancelled, let self else { return }
+            self.answerTask = nil
             if wasLast {
                 self.go(.hold)
             } else {
                 self.questionIndex += 1
             }
         }
+    }
+
+    /// Back a question, to change its answer: it shows what was picked, and a
+    /// pick moves on again. Also undoes a pick still settling.
+    func previousQuestion() {
+        guard questionIndex > 0 else { return }
+        answerTask?.cancel()
+        answerTask = nil
+        questionIndex -= 1
     }
 
     // MARK: Hold
@@ -871,6 +886,24 @@ final class MeterModel {
         holding = false
         holdPct = 0
         dropped = true
+    }
+
+    /// 04's close asks before dropping the measurement. A press under way
+    /// stops without the cooled-off warning; 繼續 starts it over from 0.0s.
+    /// Once the reading locks there is nothing left to drop.
+    func askAbandon() {
+        guard holdPct < 100 else { return }
+        holdTask?.cancel()
+        holding = false
+        holdPct = 0
+        dropped = false
+        confirmingAbandon = true
+    }
+
+    /// Dropped: the same way out as closing the questions, so a guest gives
+    /// the host's round back.
+    func confirmAbandon() {
+        closeCalibration()
     }
 
     // MARK: Peer exchange
