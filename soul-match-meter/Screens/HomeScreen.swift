@@ -21,13 +21,22 @@ struct HomeScreen: View {
                 HudButton(title: "紀錄", size: .small) { model.go(.history) }
             }
 
-            if let entry = model.pending {
+            if let entry = model.plate {
                 PendingPlate(entry: entry) { model.open(entry) }
-                // A round still out can be ended from here.
+                // A round still out can be sent again or ended from here; one
+                // that ran out starts over with someone else.
                 if entry.status == .waiting {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        if entry.handedOff {
+                            HudButton(title: "再傳一次", size: .small) { model.shareAgain(entry) }
+                        }
+                        HudButton(title: "結束這一輪", size: .small) { model.askEndRound(entry) }
+                    }
+                } else if entry.status == .expired {
                     HStack {
                         Spacer(minLength: 0)
-                        HudButton(title: "結束這一輪", size: .small) { model.askEndRound(entry) }
+                        HudButton(title: "再測一次", size: .small) { model.startHost() }
                     }
                 }
             }
@@ -84,60 +93,88 @@ struct HomeScreen: View {
 }
 
 /// 01b / 01c — the newest exchange still in flight, one tap from where it
-/// left off: info while the reply is out, success once it's in.
+/// left off: info while it waits (to be handed out, or on the reply),
+/// success once the reply is in. A round that ran out is plain plate, data
+/// only: nothing to pick up, the button under it starts over.
 private struct PendingPlate: View {
     let entry: HistoryEntry
     let action: () -> Void
 
     private var waiting: Bool { entry.status == .waiting }
 
+    private var label: String {
+        switch entry.status {
+        case .waiting: entry.handedOff ? "等待對方回傳" : "還沒傳給對方"
+        case .expired: "已失效，再找一個人"
+        default: "對方回傳了 · 看配對報告"
+        }
+    }
+
+    private var marker: Color? {
+        switch entry.status {
+        case .waiting: IR.info
+        case .unread: IR.success
+        default: nil
+        }
+    }
+
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 11) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.serial)
-                        .font(IR.mono(13))
-                        .foregroundStyle(IR.onPlate)
-                    Text(waiting ? "等待對方回傳" : "對方回傳了 · 看配對報告")
-                        .font(IR.cjk(13, .medium))
+        if entry.canOpen {
+            Button(action: action) { plate }
+                .hudPress()
+                .accessibilityHint(waiting ? (entry.handedOff ? "回到收據" : "回到收據，傳給對方") : "開啟配對報告")
+        } else {
+            plate
+        }
+    }
+
+    private var plate: some View {
+        HStack(spacing: 11) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.serial)
+                    .font(IR.mono(13))
+                    .foregroundStyle(IR.onPlate)
+                Text(label)
+                    .font(IR.cjk(13, .medium))
+                    .foregroundStyle(IR.onPlateVariant)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if waiting {
+                // The timeline only drives the refresh. Its dates snap to the
+                // minute, which can fall before `sentAt` and read 25 H.
+                TimelineView(.everyMinute) { _ in
+                    Text("剩 \(entry.hoursLeft(at: .now)) H")
+                        .font(IR.mono(11.5))
+                        .tracking(1.5)
                         .foregroundStyle(IR.onPlateVariant)
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-                if waiting {
-                    // The timeline only drives the refresh. Its dates snap to the
-                    // minute, which can fall before `sentAt` and read 25 H.
-                    TimelineView(.everyMinute) { _ in
-                        Text("剩 \(entry.hoursLeft(at: .now)) H")
-                            .font(IR.mono(11.5))
-                            .tracking(1.5)
-                            .foregroundStyle(IR.onPlateVariant)
-                    }
-                }
-
+            if entry.canOpen {
                 PointerTriangle(direction: .right)
                     .fill(IR.onPlate)
                     .frame(width: 7, height: 9)
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 12)
-            .padding(.leading, 3 + 11) // the marker, then the gap
-            .padding(.trailing, 13)
-            .overlay(alignment: .leading) {
+        }
+        .padding(.vertical, 12)
+        .padding(.leading, marker == nil ? 13 : 3 + 11) // the marker, then the gap
+        .padding(.trailing, 13)
+        .overlay(alignment: .leading) {
+            if let marker {
                 Rectangle()
-                    .fill(waiting ? IR.info : IR.success)
+                    .fill(marker)
                     .frame(width: 3)
             }
-            // The marker sits inside the white line, not under it.
-            .padding(1.5)
-            .background(IR.plateTranslucent)
-            .overlay { Rectangle().strokeBorder(IR.outline, lineWidth: 1.5) }
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
         }
-        .hudPress()
-        .accessibilityHint(waiting ? "回到收據" : "開啟配對報告")
+        // The marker sits inside the white line, not under it.
+        .padding(1.5)
+        .background(IR.plateTranslucent)
+        .overlay { Rectangle().strokeBorder(IR.outline, lineWidth: 1.5) }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }

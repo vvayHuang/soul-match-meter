@@ -84,7 +84,7 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
     var serial: String
     let meta: String
     var status: Status
-    /// When the serial first left this phone. Set on waiting entries only.
+    /// When the reading locked; its 24 h start then. Set on waiting entries only.
     var sentAt: Date? = nil
     /// The finished report, kept as shown so reopening it never drifts. Nil
     /// while waiting for the peer (and on entries saved before reports were kept).
@@ -101,6 +101,9 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
     /// went through the relay, which this app no longer asks: they are left
     /// to run out their 24 h.
     var usesServer = false
+    /// Whether the serial has left this phone, shared or copied. Home's plate
+    /// tells a round still to hand out from one waiting on the guest.
+    var handedOff = true
 
     /// Whether tapping it leads anywhere (see `MeterModel.open`). Done entries
     /// saved before reports were kept have nothing to reopen.
@@ -141,6 +144,9 @@ extension HistoryEntry {
         filed = (try? c.decodeIfPresent(Bool.self, forKey: .filed)) ?? false
         pairingId = try? c.decodeIfPresent(String.self, forKey: .pairingId)
         usesServer = (try? c.decodeIfPresent(Bool.self, forKey: .usesServer)) ?? false
+        // Saved before it was kept: relay entries were logged once copied, and
+        // the first server ones can't tell, so neither asks to be handed out.
+        handedOff = (try? c.decodeIfPresent(Bool.self, forKey: .handedOff)) ?? true
         if let status = try c.decodeIfPresent(Status.self, forKey: .status) {
             self.status = status
             return
@@ -869,7 +875,7 @@ final class MeterModel {
 
     // MARK: Peer exchange
 
-    /// The serial has left this phone: copied now, or on an earlier visit.
+    /// The serial has left this phone: shared or copied now, or on an earlier visit.
     var handedOff: Bool { sent || copied }
 
     /// The receipt's round, while it waits.
@@ -888,14 +894,52 @@ final class MeterModel {
         receiptEntry.map { $0.usesServer && !$0.filed } ?? false
     }
 
-    /// The only way out of the receipt: the serial alone, for pasting
-    /// anywhere. Copying it counts as handing it off.
+    /// The receipt's other way out: the serial alone, for pasting anywhere.
+    /// Copying it counts as handing it off.
     func copyCode() {
         UIPasteboard.general.string = myCode
         copied = true
         // Once the reply is in, the entry holds the pair; nothing to log.
         if replyArrived == nil { logSnapshot() }
+        markHandedOff(myCode)
         showToast("序號已複製。去聊天室貼給他。")
+    }
+
+    /// The receipt's way out first: the share sheet, with the serial and a
+    /// link that opens the web version with it filled in. Sending counts as
+    /// handing it off; closing the sheet doesn't.
+    func shareCode() {
+        let code = myCode
+        share(code) { [weak self] in
+            guard let self, self.myCode == code else { return }
+            self.sent = true
+            if self.replyArrived == nil { self.logSnapshot() }
+            self.markHandedOff(code)
+        }
+    }
+
+    /// Home's 再傳一次, on a round already handed out.
+    func shareAgain(_ entry: HistoryEntry) {
+        share(entry.serial) {}
+    }
+
+    /// Where a shared serial's link leads: the web version, which fills the
+    /// serial in from `?s=`. Without the app it is the only way in.
+    private static let playPage = "https://vvayhuang.github.io/soul-match-meter/play/"
+
+    private func share(_ code: String, sent: @escaping () -> Void) {
+        var items: [Any] = ["來測我們的靈魂配對度。我的序號是 \(code)"]
+        if let link = URL(string: "\(Self.playPage)?s=\(code)") { items.append(link) }
+        SharePresenter.share(items) { completed in
+            if completed { sent() }
+        }
+    }
+
+    /// The serial went out: home's plate stops asking to hand it out.
+    private func markHandedOff(_ code: String) {
+        guard let index = history.firstIndex(where: { $0.serial == code && $0.status == .waiting }),
+              !history[index].handedOff else { return }
+        history[index].handedOff = true
     }
 
     private static let snapshotMeta = "PEAK 41.8 °C · ε 0.80"
@@ -907,7 +951,7 @@ final class MeterModel {
         history.insert(
             HistoryEntry(
                 serial: myCode, meta: Self.snapshotMeta, status: .waiting, sentAt: .now, palette: snapshotPalette,
-                heat: myHeat, usesServer: true
+                heat: myHeat, usesServer: true, handedOff: handedOff
             ),
             at: 0
         )
@@ -951,6 +995,12 @@ final class MeterModel {
         history.first { $0.status == .waiting || $0.status == .unread }
     }
 
+    /// Home's plate: the exchange still in flight, else a round that ran out
+    /// its 24 h unanswered, until another round takes its place on top.
+    var plate: HistoryEntry? {
+        pending ?? history.first.flatMap { $0.status == .expired ? $0 : nil }
+    }
+
     /// A log row or the home plate. Waiting picks up at the receipt, unread
     /// opens 06, done reopens 08c; expired and ended go nowhere.
     func open(_ entry: HistoryEntry) {
@@ -970,8 +1020,8 @@ final class MeterModel {
         }
     }
 
-    /// Back to a handed-off receipt, waiting for the reply. The serial carries
-    /// the draw and the answers, so they come back out of it.
+    /// Back to a waiting receipt: still to hand out, or waiting for the reply.
+    /// The serial carries the draw and the answers, so they come back out of it.
     private func resume(_ entry: HistoryEntry) {
         guard let reading = SerialCodec.decode(entry.serial) else { return }
         mode = .host
@@ -981,7 +1031,7 @@ final class MeterModel {
         answers = reading.answers.map { Optional($0) }
         snapshotPalette = entry.palette
         myHeat = entry.heat
-        sent = true
+        sent = entry.handedOff
         copied = false
         // Picked up from the log or from home's plate; back returns there.
         receiptOrigin = screen == .history ? .history : .home
