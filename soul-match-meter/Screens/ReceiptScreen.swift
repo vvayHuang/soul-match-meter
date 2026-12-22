@@ -26,18 +26,22 @@ struct ReceiptScreen: View {
 
             if model.replyArrived != nil {
                 HudToast(tone: .success, message: "對方已回傳。")
-            } else if handedOff {
+            } else if model.answering {
+                HudToast(tone: .info, message: "對方正在測量……", blink: true)
+            } else if model.opening {
+                HudToast(tone: .info, message: "正在連上配對伺服器……連上之前，對方還不能用這組序號。", blink: true)
+            } else if model.handedOff {
                 HudToast(tone: .info, message: "等待對方回傳。對方大概在洗澡。", blink: true)
             }
 
             // One button out: copying is the hand-off. After it, copying
-            // again steps down and the next step takes the white-hot button.
+            // again steps down; the result comes to this phone on its own,
+            // and takes the white-hot button when it does.
             if model.replyArrived != nil {
                 HudButton(title: "再複製一次") { model.copyCode() }
                 HudButton(title: "對方回傳了 · 看配對報告", role: .primary) { model.openArrivedReply() }
-            } else if handedOff {
+            } else if model.handedOff {
                 HudButton(title: "再複製一次") { model.copyCode() }
-                HudButton(title: "對方回傳了 · 輸入他的序號", role: .primary) { model.enterPeerCode() }
             } else {
                 HudButton(title: "複製序號 · 去貼給對方", role: .primary) { model.copyCode() }
             }
@@ -45,9 +49,6 @@ struct ReceiptScreen: View {
         // Drawn in the palette it was measured in, not today's setting.
         .environment(\.thermalPalette, model.snapshotPalette)
     }
-
-    /// The serial has left this phone: copied now, or on an earlier visit.
-    private var handedOff: Bool { model.sent || model.copied }
 }
 
 /// Paper, not a button: no press state, never scales. A ramp band on top,

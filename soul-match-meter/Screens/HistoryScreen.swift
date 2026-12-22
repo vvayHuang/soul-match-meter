@@ -85,7 +85,7 @@ struct HistoryScreen: View {
 
 /// Thumbnail, serial (or pair) and meta, then the state. A row that opens
 /// something is outlined and points onward; waiting and unread rows also
-/// carry their semantic marker. Expired rows are plain plate: data only.
+/// carry their semantic marker. Expired and ended rows are plain plate: data only.
 private struct HistoryRow: View {
     let entry: HistoryEntry
 
@@ -93,7 +93,7 @@ private struct HistoryRow: View {
         switch entry.status {
         case .waiting: IR.info
         case .unread: IR.success
-        case .done, .expired: nil
+        case .done, .expired, .ended: nil
         }
     }
 
@@ -104,6 +104,7 @@ private struct HistoryRow: View {
         // Done entries saved before reports were kept have no score to show.
         case .done: entry.report.map { "\($0.score) %" } ?? "已配對"
         case .expired: "已過期"
+        case .ended: "已結束"
         }
     }
 

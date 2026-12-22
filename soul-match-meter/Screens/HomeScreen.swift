@@ -23,12 +23,62 @@ struct HomeScreen: View {
 
             if let entry = model.pending {
                 PendingPlate(entry: entry) { model.open(entry) }
+                // A round still out can be ended from here.
+                if entry.status == .waiting {
+                    HStack {
+                        Spacer(minLength: 0)
+                        HudButton(title: "結束這一輪", size: .small) { model.askEndRound(entry) }
+                    }
+                }
+            }
+
+            if !model.notice.isEmpty {
+                HudToast(tone: .info, message: model.notice)
+            }
+
+            if !model.toast.isEmpty {
+                HudToast(message: model.toast)
             }
 
             Spacer(minLength: 0)
 
             HudButton(title: "我先開始測", role: .primary) { model.startHost() }
             HudButton(title: "我有對方的序號") { model.startGuest() }
+        }
+        .overlay {
+            if model.confirmingEnd != nil {
+                dialog(
+                    ConfirmDialog(
+                        title: "結束這一輪？",
+                        note: "結束後，對方就不能再用這組序號了。",
+                        confirmLabel: "結束",
+                        cancelLabel: "先不要",
+                        onCancel: { model.confirmingEnd = nil },
+                        onConfirm: { model.confirmEndRound() }
+                    )
+                )
+            } else if model.confirmingNewRound {
+                dialog(
+                    ConfirmDialog(
+                        title: "上一輪還在等對方",
+                        note: "開始新的一輪，會先把上一輪結束。",
+                        confirmLabel: "結束並開始",
+                        cancelLabel: "先不要",
+                        onCancel: { model.confirmingNewRound = false },
+                        onConfirm: { model.confirmNewRound() }
+                    )
+                )
+            }
+        }
+        .animation(IR.uiCurveFast, value: model.confirmingEnd)
+        .animation(IR.uiCurveFast, value: model.confirmingNewRound)
+    }
+
+    /// The same scrim and placement as the report's 再測一次 question.
+    private func dialog(_ content: ConfirmDialog) -> some View {
+        ZStack {
+            Color(hex: 0x04060E, alpha: 0.78).ignoresSafeArea()
+            content.padding(IR.screenInset)
         }
     }
 }
