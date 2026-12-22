@@ -84,6 +84,23 @@ export const RESULT_TIERS = [
 
 export const SNAPSHOT_META = 'PEAK 41.8 °C · ε 0.80';
 
+// The first run's introduction: who measures first, and what the serial is
+// for. IntroScreen.swift has the same cards.
+export const INTRO = [
+  {
+    title: '先測的人',
+    note: '按「我先開始測」，回答 3 題、按住測量，會拿到一組 SM- 開頭的序號。',
+  },
+  {
+    title: '把序號傳給對方',
+    note: '用分享或複製傳出去。一組序號只能用一次，24 小時內有效。',
+  },
+  {
+    title: '對方輸入序號再測',
+    note: '對方按「我有對方的序號」，輸入後也測一次。測完，兩邊會看到同一份配對報告。',
+  },
+];
+
 export const TEXT = {
   // MeterModel.submitCode
   errShort: (length) => `ERR 07 · 序號不足 ${length} 碼`,
@@ -108,6 +125,15 @@ export const TEXT = {
   // Web only for now: ending a round on the pairing server.
   toastOffline: '連不上配對伺服器，稍後再試',
   toastJustFinished: '對方剛好測完了，結果馬上出來',
+  // The pairing server didn't answer: it keeps trying, and 重試 tries now.
+  offlineRetrying: '網路不穩，重試中',
+  offlineRetry: '重試',
+
+  // IntroScreen.swift: the first run's introduction.
+  introChip: (n, total) => `GUIDE ${n}/${total}`,
+  introSkip: '略過',
+  introNext: '下一張',
+  introDone: '開始',
 
   // HomeScreen.swift
   homeStart: '我先開始測',
@@ -133,6 +159,10 @@ export const TEXT = {
   confirmNewNote: '開始新的一輪，會先把上一輪結束。',
   confirmNewYes: '結束並開始',
   confirmKeep: '先不要',
+  // Joining someone else's round while one's own is still out.
+  confirmJoinTitle: '要放棄上一輪嗎？',
+  confirmJoinNote: '你的上一輪還在等對方。加入別人的這一輪，會先把它結束。',
+  confirmJoinYes: '放棄上一輪',
   noticeEnded: '對方已結束這一輪',
   noticeUsed: '這組序號已經被別人用過了',
 

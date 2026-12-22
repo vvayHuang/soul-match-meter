@@ -187,6 +187,12 @@ enum PairingServer {
         var retryAfter: TimeInterval? = nil
     }
 
+    /// Someone pressed 重試: a sign-in that failed waits only as long as it
+    /// would for a pressed button, not the whole backoff.
+    static func hurry() {
+        wait.until = min(wait.until, wait.at + firstWait)
+    }
+
     private static func token(pressed: Bool) async throws -> String {
         if let signingIn { return try await signingIn.value }
         let task = Task { try await signIn(pressed: pressed) }

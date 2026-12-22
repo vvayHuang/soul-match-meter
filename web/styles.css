@@ -370,6 +370,10 @@ button:focus-visible, [role="button"]:focus-visible {
 .toast.success { color: var(--success); }
 .toast.info { color: var(--info); }
 
+/* 網路不穩，重試中 and its 重試, side by side. */
+.offline-row { gap: 8px; }
+.offline-row .toast { flex: 1; }
+
 /* Blinks are the only attention device. Stepped, not faded: lit for 60% of
    the period, at .45 for the rest. */
 .blink { animation: ir-blink 1s step-end infinite; }
@@ -527,6 +531,15 @@ button:focus-visible, [role="button"]:focus-visible {
 
 /* 01b / 01c — the newest exchange still in flight. The marker sits inside
    the white line, not under it. */
+/* First run: one card at a time, its number over its title and note. */
+.intro-card { display: flex; flex-direction: column; gap: 6px; }
+.intro-number {
+  color: var(--thermal-70);
+  font-family: var(--mono);
+  font-size: 26px;
+  line-height: 1.2;
+}
+
 /* The plate, and under it what to do next: send the round again, end it, or start over. */
 .pending-slot {
   flex: none;

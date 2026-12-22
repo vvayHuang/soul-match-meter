@@ -6,7 +6,10 @@ import SwiftUI
 
 enum Screen: Int, CaseIterable, Identifiable {
     case boot = 0
-    case home
+    /// The first run's introduction, between boot and home. Numbered apart,
+    /// so the screens after it keep theirs.
+    case intro = 99
+    case home = 1
     case serial
     case calibration
     case hold
@@ -19,11 +22,18 @@ enum Screen: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
-    var no: String { self == .historyReport ? "08c" : String(format: "%02d", rawValue) }
+    var no: String {
+        switch self {
+        case .intro: "00b"
+        case .historyReport: "08c"
+        default: String(format: "%02d", rawValue)
+        }
+    }
 
     var label: String {
         switch self {
         case .boot: "開機動畫"
+        case .intro: "第一次使用說明"
         case .home: "待機觀景窗"
         case .serial: "輸入對方序號"
         case .calibration: "校正問題 ×3"
@@ -39,6 +49,7 @@ enum Screen: Int, CaseIterable, Identifiable {
     var tag: String {
         switch self {
         case .boot: "BOOT"
+        case .intro: "GUIDE"
         case .home: "HOME"
         case .serial: "SERIAL"
         case .calibration: "CALIB"
@@ -308,8 +319,15 @@ final class MeterModel {
     /// Home's questions: end this waiting round, or end it to start another.
     var confirmingEnd: HistoryEntry.ID?
     var confirmingNewRound = false
+    /// Home: joining someone else's round has to end the one still waiting first.
+    var confirmingJoin = false
     /// 04: whether dropping the measurement under way waits on an answer.
     var confirmingAbandon = false
+    /// The pairing server didn't answer the last try (offline, or it is down).
+    /// Shown, with a way to try again, while something is waiting on it.
+    var offline = false
+    /// The first run's introduction is still to be shown.
+    private var introPending = false
     /// A line on home about the round just left: the host ended it, or
     /// someone else got there first.
     var notice = ""
@@ -343,6 +361,9 @@ final class MeterModel {
     init() {
         restore()
         restoreUnsentReply()
+        // Someone who has measured here before has already found their way.
+        if !history.isEmpty { UserDefaults.standard.set(true, forKey: Self.introSeenKey) }
+        introPending = !UserDefaults.standard.bool(forKey: Self.introSeenKey)
         expireStale()
         // Once a second, like the instrument's other readings. The task doesn't
         // run while the app is suspended; the first tick after resuming catches up.
@@ -577,6 +598,7 @@ final class MeterModel {
         confirming = false
         confirmingEnd = nil
         confirmingNewRound = false
+        confirmingJoin = false
         confirmingAbandon = false
         if next != .home { notice = "" }
 
@@ -615,9 +637,19 @@ final class MeterModel {
         }
     }
 
-    /// Leaves the boot screen, always for home. An exchange still waiting on
-    /// its reply is picked up from the plate there (01b).
+    /// Leaves the boot screen for home, by way of the introduction on the
+    /// first run. An exchange still waiting on its reply is picked up from
+    /// the plate there (01b).
     func finishBoot() {
+        go(introPending ? .intro : .home)
+    }
+
+    private static let introSeenKey = "meter.introSeen.v1"
+
+    /// The introduction's 開始 or 略過: it is shown once.
+    func finishIntro() {
+        introPending = false
+        UserDefaults.standard.set(true, forKey: Self.introSeenKey)
         go(.home)
     }
 
@@ -662,7 +694,31 @@ final class MeterModel {
         go(.calibration)
     }
 
+    /// Joining someone else's round while one of this phone's own is still
+    /// out asks first, then ends it (see `confirmJoin`).
     func startGuest() {
+        guard !history.contains(where: { $0.status == .waiting }) else {
+            confirmingJoin = true
+            return
+        }
+        beginGuest()
+    }
+
+    func confirmJoin() {
+        confirmingJoin = false
+        guard let waiting = history.first(where: { $0.status == .waiting }) else {
+            beginGuest()
+            return
+        }
+        Task { [weak self] in
+            guard let self, await self.endRound(waiting.id) else { return }
+            // Ended, unless something else came up while it was being ended.
+            guard self.screen == .home else { return }
+            self.beginGuest()
+        }
+    }
+
+    private func beginGuest() {
         mode = .guest
         peerCode = nil
         pairingId = nil
@@ -741,6 +797,7 @@ final class MeterModel {
         Task { [weak self] in
             let answer = await PairingServer.join(code: code)
             guard let self else { return }
+            self.heard(answer)
             self.joining = false
             // Typed over or left while it was being checked.
             guard self.screen == .serial, SerialCodec.prefix + self.input == code else { return }
@@ -1091,7 +1148,9 @@ final class MeterModel {
     private func endRound(_ id: HistoryEntry.ID) async -> Bool {
         guard let entry = history.first(where: { $0.id == id && $0.status == .waiting }) else { return true }
         if let pairing = entry.pairingId {
-            guard let answer = await PairingServer.cancel(id: pairing, pressed: true) else {
+            let answer = await PairingServer.cancel(id: pairing, pressed: true)
+            heard(answer)
+            guard let answer else {
                 showToast("連不上配對伺服器，稍後再試")
                 return false
             }
@@ -1161,6 +1220,7 @@ final class MeterModel {
     /// leaves it to be sent again.
     @discardableResult
     private func settleFinish(_ sending: UnsentReply, _ answer: PairingServer.Answer?) -> FinishOutcome {
+        heard(answer)
         guard let answer else { return .report }
         if unsentReply?.guest == sending.guest { unsentReply = nil }
         guard answer.ok else {
@@ -1176,6 +1236,36 @@ final class MeterModel {
             if !attachPeerHeat(heat, to: pair) { arrivedHeat = (pair, heat) }
         }
         return .report
+    }
+
+    /// Whether the pairing server answered: nil is no answer (offline, or it
+    /// is down); anything else, even a refusal, means it can be reached.
+    private func heard(_ answer: PairingServer.Answer?) {
+        let none = answer == nil
+        if offline != none { offline = none }
+    }
+
+    /// Something is waiting on the pairing server: a round to open or to ask
+    /// after, or a guest's finished round to send.
+    private var awaitingServer: Bool {
+        unsentReply != nil || history.contains { $0.status == .waiting && $0.usesServer }
+    }
+
+    /// 網路不穩，重試中: the server didn't answer, and something is waiting on it.
+    var retrying: Bool { offline && awaitingServer }
+
+    /// The guest's finished round hasn't reached the server yet, for want of an answer.
+    var replyStuck: Bool { offline && unsentReply != nil }
+
+    /// 網路不穩's 重試: everything waiting on the server goes now, instead of
+    /// at the next turn of the background timers. A sign-in that failed waits
+    /// only as long as it would for a pressed button.
+    func retryNow() {
+        PairingServer.hurry()
+        lastFile = .distantPast
+        lastAsk = .distantPast
+        lastSend = .distantPast
+        tickServer()
     }
 
     /// Runs once a second: sends a guest's finished round on, opens the
@@ -1211,9 +1301,10 @@ final class MeterModel {
     /// Opens a waiting entry's round on the server. A serial someone else has
     /// open already is minted again, while it is still only on this screen.
     private func openRound(_ id: HistoryEntry.ID) async {
-        guard let entry = history.first(where: { $0.id == id }), !entry.filed,
-              let answer = await PairingServer.create(code: entry.serial, heat: entry.heat),
-              let index = history.firstIndex(where: { $0.id == id }) else { return }
+        guard let entry = history.first(where: { $0.id == id }), !entry.filed else { return }
+        let answer = await PairingServer.create(code: entry.serial, heat: entry.heat)
+        heard(answer)
+        guard let answer, let index = history.firstIndex(where: { $0.id == id }) else { return }
         if answer.ok, let pairing = answer.id {
             history[index].pairingId = pairing
             history[index].filed = true
@@ -1250,8 +1341,10 @@ final class MeterModel {
         let entries = shown.map { [$0] } ?? Array(open.prefix(3))
         Task { [weak self] in
             for entry in entries {
-                guard let pairing = entry.pairingId,
-                      let answer = await PairingServer.status(id: pairing) else { continue }
+                guard let pairing = entry.pairingId else { continue }
+                let answer = await PairingServer.status(id: pairing)
+                self?.heard(answer)
+                guard let answer else { continue }
                 self?.settleStatus(answer, for: entry.id)
             }
             self?.asking = false

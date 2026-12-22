@@ -148,6 +148,8 @@ struct FieldPreset {
     }
 
     static let boot = FieldPreset(image: nil, midStop: 0.52, scrim: 0)
+    /// A still, not the feed: the introduction's cards are for reading, not aiming.
+    static let intro = FieldPreset(image: "ir-scene", midStop: 0.46, scrim: 0.30)
     static let home = FieldPreset(image: "ir-scene", midStop: 0.46, scrim: 0.30, source: .live)
     static let serial = FieldPreset(image: "ir-scene-empty", midStop: 0.44, scrim: 0.30, source: .live)
     static let calibration = FieldPreset(image: "ir-scene-solo", midStop: 0.46, scrim: 0.30, source: .live)

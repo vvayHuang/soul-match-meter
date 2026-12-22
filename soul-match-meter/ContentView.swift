@@ -33,6 +33,7 @@ struct ContentView: View {
         Group {
             switch model.screen {
             case .boot: BootScreen(model: model)
+            case .intro: IntroScreen(model: model)
             case .home: HomeScreen(model: model)
             case .serial: SerialEntryScreen(model: model)
             case .calibration: CalibrationScreen(model: model)
