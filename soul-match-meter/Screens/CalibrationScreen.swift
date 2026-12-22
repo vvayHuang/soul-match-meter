@@ -12,7 +12,7 @@ struct CalibrationScreen: View {
             HStack(alignment: .center, spacing: 12) {
                 MetricTrack(progress: Double(index + 1) / Double(model.questions.count))
                     .animation(IR.hud(IR.durHover), value: index)
-                IconButton(glyph: .close, label: "關閉") { model.go(.home) }
+                IconButton(glyph: .close, label: "關閉") { model.closeCalibration() }
             }
 
             HudPlate(padX: 13, padY: 15) {

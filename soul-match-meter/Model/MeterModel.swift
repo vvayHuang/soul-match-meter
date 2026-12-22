@@ -68,19 +68,20 @@ struct ResultTier {
 }
 
 struct HistoryEntry: Identifiable, Codable, Equatable {
-    /// waiting → unread → done, or waiting → expired after 24 h. A guest's
-    /// entry is written as done. A reply that arrives through the relay moves
-    /// its entry to unread; one typed in on 02 opens the report straight away
-    /// and goes to done.
+    /// waiting → unread → done, waiting → expired after 24 h, or waiting →
+    /// ended when the host ends the round. A guest's entry is written as done.
+    /// A reply that arrives through the pairing server moves its entry to unread.
     enum Status: String, Codable {
-        case waiting, unread, done, expired
+        case waiting, unread, done, expired, ended
     }
 
     /// How long a handed-off serial stays answerable.
     static let validFor: TimeInterval = 24 * 60 * 60
 
     var id = UUID()
-    let serial: String
+    /// The host's serial while waiting; the pair once the reply is in. A
+    /// serial someone else already has open is minted again (see `openRound`).
+    var serial: String
     let meta: String
     var status: Status
     /// When the serial first left this phone. Set on waiting entries only.
@@ -91,12 +92,15 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
     /// The palette its snapshot was taken in, so the row (and the receipt a
     /// waiting entry reopens) keep it when the setting changes.
     let palette: ThermalPalette
-    /// A waiting host's own heat grid, the key the reply's grid is fetched
-    /// with, and whether the relay has that key yet. Set only when the pair
-    /// photo was on.
+    /// A waiting host's own heat grid. Set only when the pair photo was on.
     var heat: String? = nil
-    var key: String? = nil
+    /// Whether the round is open on the pairing server yet, and its id there.
     var filed = false
+    var pairingId: String? = nil
+    /// Whether it was logged for the pairing server. Entries from before it
+    /// went through the relay, which this app no longer asks: they are left
+    /// to run out their 24 h.
+    var usesServer = false
 
     /// Whether tapping it leads anywhere (see `MeterModel.open`). Done entries
     /// saved before reports were kept have nothing to reopen.
@@ -104,7 +108,7 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
         switch status {
         case .waiting: true
         case .unread, .done: report != nil
-        case .expired: false
+        case .expired, .ended: false
         }
     }
 
@@ -134,8 +138,9 @@ extension HistoryEntry {
         // Saved before entries kept their palette: the report's, else the factory one.
         palette = (try? c.decode(ThermalPalette.self, forKey: .palette)) ?? report?.palette ?? .iron
         heat = try? c.decodeIfPresent(String.self, forKey: .heat)
-        key = try? c.decodeIfPresent(String.self, forKey: .key)
         filed = (try? c.decodeIfPresent(Bool.self, forKey: .filed)) ?? false
+        pairingId = try? c.decodeIfPresent(String.self, forKey: .pairingId)
+        usesServer = (try? c.decodeIfPresent(Bool.self, forKey: .usesServer)) ?? false
         if let status = try c.decodeIfPresent(Status.self, forKey: .status) {
             self.status = status
             return
@@ -163,7 +168,7 @@ struct MatchReport: Codable, Equatable {
     /// repaint it in the log.
     let palette: ThermalPalette
     /// Each side's heat grid, when the pair photo was on: this phone's, and
-    /// the other person's once it has come through the relay.
+    /// the other person's once it has come through the pairing server.
     var heat: String? = nil
     var peerHeat: String? = nil
 }
@@ -182,16 +187,17 @@ extension MatchReport {
     }
 }
 
-/// A guest's serial on its way back to the host through the relay.
+/// A guest's finished round on its way to the pairing server, retried until
+/// the server has answered it.
 struct UnsentReply: Codable {
     let host: String
     let guest: String
     /// When the guest finished measuring.
     let since: Date
-    /// With the pair photo on: the key the host's grid comes back for, and
-    /// the guest's own grid.
-    var key: String? = nil
+    /// The guest's own grid, with the pair photo on.
     var heat: String? = nil
+    /// The host's round on the server.
+    let pairing: String
 }
 
 struct ReceiptRow: Identifiable {
@@ -209,7 +215,7 @@ struct Metric: Identifiable, Codable, Equatable {
 
 // MARK: - Model
 
-/// The instrument's whole state. The peer exchange is real but serverless:
+/// The instrument's whole state. The pairing server only carries serials:
 /// each serial carries its owner's answers (see `SerialCodec`), and the
 /// report is computed only from the two serials, so both phones agree.
 @MainActor
@@ -229,6 +235,11 @@ final class MeterModel {
     // Serial entry
     var input = ""
     var codeError = ""
+    /// The error line's way out, when there is one: a serial gone stale
+    /// leaves the guest free to start a round of their own.
+    var codeErrorOffersHost = false
+    /// The serial is being checked with the pairing server.
+    var joining = false
 
     // Calibration
     var questionIndex = 0
@@ -254,13 +265,14 @@ final class MeterModel {
     var myCode = ""
     /// The other person's serial, once entered and validated.
     var peerCode: String?
+    /// The host's round on the pairing server, while a guest answers it.
+    var pairingId: String?
     /// The palette this measurement was taken in. Its receipt and report keep
     /// it, even if the setting changes while it waits for the reply.
     var snapshotPalette: ThermalPalette = .iron
-    /// This measurement's heat grid, and the key the other side's grid comes
-    /// back for. Both nil when the pair photo was off when it was taken.
+    /// This measurement's heat grid. Nil when the pair photo was off when it
+    /// was taken.
     var myHeat: String?
-    var myKey: String?
     /// Where the receipt's back button leads: the log when the receipt was
     /// reopened from it, home otherwise.
     private var receiptOrigin: Screen = .home
@@ -287,6 +299,12 @@ final class MeterModel {
     // Chrome
     var toast = ""
     var confirming = false
+    /// Home's questions: end this waiting round, or end it to start another.
+    var confirmingEnd: HistoryEntry.ID?
+    var confirmingNewRound = false
+    /// A line on home about the round just left: the host ended it, or
+    /// someone else got there first.
+    var notice = ""
 
     // Timing runs on main-actor tasks rather than Timers: the model is
     // @MainActor, so there is nothing to hop and nothing to make Sendable.
@@ -296,20 +314,20 @@ final class MeterModel {
     private var answerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
-    // Relay
-    /// A guest's reply the relay hasn't taken yet; retried until it has, and
-    /// kept across launches so closing the app doesn't strand the host.
+    // Pairing server
+    /// A guest's finished round the server hasn't answered yet; retried until
+    /// it has, and kept across launches so closing the app doesn't strand the host.
     private var unsentReply: UnsentReply? {
         didSet { persistUnsentReply() }
     }
     private var lastSend = Date.distantPast
     private var lastAsk = Date.distantPast
     private var asking = false
-    /// A waiting host's key the relay hasn't taken yet is retried the same way.
+    /// A waiting round not yet open on the server is retried the same way.
     private var lastFile = Date.distantPast
     private var filing = false
-    /// How many times fetching a reply's grid has failed, by entry.
-    private var heatTries: [HistoryEntry.ID: Int] = [:]
+    /// Waiting rounds a guest is answering right now.
+    private(set) var answeringIds: Set<HistoryEntry.ID> = []
     /// The host's grid, when it came back before the guest's report was recorded.
     private var arrivedHeat: (pair: String, heat: String)?
 
@@ -324,7 +342,7 @@ final class MeterModel {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
                 self.expireStale()
-                self.tickRelay()
+                self.tickServer()
             }
         }
     }
@@ -548,6 +566,9 @@ final class MeterModel {
         replyArrived = nil
         toast = ""
         confirming = false
+        confirmingEnd = nil
+        confirmingNewRound = false
+        if next != .home { notice = "" }
 
         switch next {
         case .boot: armBoot()
@@ -591,9 +612,35 @@ final class MeterModel {
 
     // MARK: Flow entry points
 
+    /// One round waits at a time: starting another while one is still out
+    /// asks first, then ends the old one (see `confirmNewRound`).
     func startHost() {
+        guard !history.contains(where: { $0.status == .waiting }) else {
+            confirmingNewRound = true
+            return
+        }
+        beginHost()
+    }
+
+    func confirmNewRound() {
+        confirmingNewRound = false
+        guard let waiting = history.first(where: { $0.status == .waiting }) else {
+            beginHost()
+            return
+        }
+        Task { [weak self] in
+            guard let self, await self.endRound(waiting.id) else { return }
+            // Ended, unless something else came up while it was being ended.
+            guard self.screen == .home else { return }
+            self.beginHost()
+        }
+    }
+
+    private func beginHost() {
         mode = .host
         peerCode = nil
+        pairingId = nil
+        notice = ""
         questionSet = SerialCodec.randomQuestions()
         // A new measurement supersedes whatever was waiting.
         myCode = ""
@@ -607,24 +654,26 @@ final class MeterModel {
     func startGuest() {
         mode = .guest
         peerCode = nil
+        pairingId = nil
         myCode = ""
         sent = false
         copied = false
         input = ""
         codeError = ""
+        codeErrorOffersHost = false
         go(.serial)
     }
 
-    /// Host, after copying: type in the serial the other person sent back.
-    func enterPeerCode() {
-        input = ""
-        codeError = ""
-        go(.serial)
+    /// The error line's way out: a serial that has gone stale leaves the
+    /// guest free to start a round of their own. Home asks first if a round
+    /// of theirs is still waiting.
+    func startHostInstead() {
+        go(.home)
+        startHost()
     }
 
-    /// Back from serial entry: a host who already measured returns to the receipt.
     func serialBack() {
-        go(mode == .host && !myCode.isEmpty ? .receipt : .home)
+        go(.home)
     }
 
     /// Back from the receipt, to wherever it was opened from.
@@ -638,52 +687,86 @@ final class MeterModel {
         switch label {
         case "DEL":
             input = String(input.dropLast())
-            codeError = ""
         case "RND":
             // Easter egg: a valid serial from a random stranger's soul.
             input = String(SerialCodec.random().dropFirst(SerialCodec.prefix.count))
-            codeError = ""
         default:
             guard input.count < SerialCodec.length else { return }
             input += label
-            codeError = ""
         }
+        fail("")
     }
 
+    private func fail(_ message: String, offeringHost: Bool = false) {
+        codeError = message
+        codeErrorOffersHost = offeringHost
+    }
+
+    private static let errOwn = "ERR 11 · 這是你自己的序號"
+    private static let errOffline = "ERR 21 · 連不上配對伺服器，稍後再試"
+
     func submitCode() {
+        guard !joining else { return }
         guard input.count >= SerialCodec.length else {
-            codeError = "ERR 07 · 序號不足 \(SerialCodec.length) 碼"
-            return
+            return fail("ERR 07 · 序號不足 \(SerialCodec.length) 碼")
         }
         let code = SerialCodec.prefix + input
-        guard let reading = SerialCodec.decode(code) else {
-            codeError = "ERR 09 · 校驗失敗，這個靈魂不存在"
-            return
+        guard SerialCodec.decode(code) != nil else {
+            return fail("ERR 09 · 校驗失敗，這個靈魂不存在")
         }
-        guard code != myCode else {
-            codeError = "ERR 11 · 這是你自己的序號"
-            return
+        // This phone's own serial, or one of its rounds still out.
+        guard code != myCode,
+              !history.contains(where: { $0.status == .waiting && $0.serial == code }) else {
+            return fail(Self.errOwn)
         }
+        joinRound(code)
+    }
 
-        if mode == .host && !myCode.isEmpty {
-            // Host already measured: the reply must answer the same draw.
-            guard reading.questions == questionSet else {
-                codeError = "ERR 13 · 題目對不上，這不是回給你的序號"
-                return
+    /// The guest takes the host's round on the pairing server. Nobody else
+    /// can while they measure; walking away gives it back (see `closeCalibration`).
+    private func joinRound(_ code: String) {
+        joining = true
+        fail("")
+        Task { [weak self] in
+            let answer = await PairingServer.join(code: code)
+            guard let self else { return }
+            self.joining = false
+            // Typed over or left while it was being checked.
+            guard self.screen == .serial, SerialCodec.prefix + self.input == code else { return }
+            guard let answer else { return self.fail(Self.errOffline) }
+            guard answer.ok else {
+                switch answer.error {
+                case "not_found": return self.fail("ERR 15 · 序號錯誤，找不到這一輪")
+                case "own_code": return self.fail(Self.errOwn)
+                case "used": return self.fail("ERR 17 · 這組序號已經被用過了")
+                case "gone": return self.fail("ERR 19 · 這組序號已失效", offeringHost: true)
+                default: return self.fail(Self.errOffline)
+                }
             }
-            peerCode = code
-            go(.report)
-        } else {
-            // Guest: answer whatever the host drew.
-            peerCode = code
-            questionSet = reading.questions
-            questionIndex = 0
-            answers = [nil, nil, nil]
-            go(.calibration)
+            guard let pairing = answer.id, let host = answer.hostCode, let reading = SerialCodec.decode(host) else {
+                return self.fail("ERR 09 · 校驗失敗，這個靈魂不存在")
+            }
+            // Answer whatever the host drew.
+            self.pairingId = pairing
+            self.peerCode = host
+            self.questionSet = reading.questions
+            self.questionIndex = 0
+            self.answers = [nil, nil, nil]
+            self.go(.calibration)
         }
     }
 
     // MARK: Calibration
+
+    /// Leaving the questions. A guest gives the host's round back, so it can
+    /// be picked up again.
+    func closeCalibration() {
+        if mode == .guest, let pairing = pairingId {
+            pairingId = nil
+            Task { await PairingServer.leave(id: pairing) }
+        }
+        go(.home)
+    }
 
     func pick(option index: Int) {
         // One answer per question; a second tap while the first settles is ignored.
@@ -736,25 +819,41 @@ final class MeterModel {
                 // prints it. With the pair photo off, nothing of it is kept or sent.
                 let grid = ThermalCamera.shared.takeSnapshot()
                 self.myHeat = self.pairPhoto ? grid : nil
-                self.myKey = self.pairPhoto ? HeatGrid.newKey() : nil
                 // A fresh serial hasn't been handed to anyone yet. (Kept across
                 // other navigation so backing out of serial entry keeps the state.)
                 self.sent = false
                 self.copied = false
                 self.receiptOrigin = .home
-                // The guest's serial goes back to the host on its own.
-                if let host = self.peerCode {
-                    self.unsentReply = UnsentReply(
-                        host: host, guest: self.myCode, since: .now, key: self.myKey, heat: self.myHeat
-                    )
-                    self.lastSend = .distantPast
+                let locked = Date.now
+                var outcome = FinishOutcome.report
+                if self.peerCode != nil {
+                    // The guest finishes the host's round, and only then sees
+                    // the report: the host may have ended it meanwhile.
+                    outcome = await self.finishRound()
+                } else {
+                    // The host's round opens as soon as there is a serial to
+                    // hand out, so it is never handed out before it can be used.
+                    self.logSnapshot()
+                    self.tickServer()
                 }
                 // Hold the locked reading on screen before moving on.
-                try? await Task.sleep(for: .milliseconds(520))
-                guard !Task.isCancelled else { return }
-                // The host gets a receipt to hand out. The guest's serial is
-                // already on its way back, so they go straight to the report.
-                self.go(self.peerCode == nil ? .receipt : .report)
+                let left = 0.52 - Date.now.timeIntervalSince(locked)
+                if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+                guard !Task.isCancelled, self.screen == .hold else { return }
+                switch outcome {
+                case .report:
+                    // The host gets a receipt to hand out. The guest's serial is
+                    // already with the host, so they go straight to the report.
+                    self.go(self.peerCode == nil ? .receipt : .report)
+                case .ended, .used:
+                    // Nothing to report: the round is over without this measurement.
+                    self.notice = outcome == .ended ? "對方已結束這一輪" : "這組序號已經被別人用過了"
+                    self.myCode = ""
+                    self.peerCode = nil
+                    self.pairingId = nil
+                    self.mode = .host
+                    self.go(.home)
+                }
                 return
             }
         }
@@ -770,6 +869,25 @@ final class MeterModel {
 
     // MARK: Peer exchange
 
+    /// The serial has left this phone: copied now, or on an earlier visit.
+    var handedOff: Bool { sent || copied }
+
+    /// The receipt's round, while it waits.
+    private var receiptEntry: HistoryEntry? {
+        history.first { $0.serial == myCode && $0.status == .waiting }
+    }
+
+    /// A guest is answering the receipt's round right now.
+    var answering: Bool {
+        receiptEntry.map { answeringIds.contains($0.id) } ?? false
+    }
+
+    /// The receipt's round isn't open on the pairing server yet: the serial
+    /// can't be answered until it is (it keeps trying in the background).
+    var opening: Bool {
+        receiptEntry.map { $0.usesServer && !$0.filed } ?? false
+    }
+
     /// The only way out of the receipt: the serial alone, for pasting
     /// anywhere. Copying it counts as handing it off.
     func copyCode() {
@@ -782,14 +900,14 @@ final class MeterModel {
 
     private static let snapshotMeta = "PEAK 41.8 °C · ε 0.80"
 
-    /// Logs this measurement the first time it leaves the phone; its 24 h
-    /// start then.
+    /// Logs the host's measurement as soon as it locks, so its round can open
+    /// on the pairing server; its 24 h start then.
     private func logSnapshot() {
         guard !history.contains(where: { $0.serial == myCode }) else { return }
         history.insert(
             HistoryEntry(
                 serial: myCode, meta: Self.snapshotMeta, status: .waiting, sentAt: .now, palette: snapshotPalette,
-                heat: myHeat, key: myKey
+                heat: myHeat, usesServer: true
             ),
             at: 0
         )
@@ -803,15 +921,6 @@ final class MeterModel {
         var report = liveReport
         if let arrived = arrivedHeat, arrived.pair == report.pair { report.peerHeat = arrived.heat }
         arrivedHeat = nil
-        // A host who typed the reply in can still be owed the guest's grid.
-        if let waited = history.first(where: { $0.serial == myCode && $0.status == .waiting }),
-           let key = waited.key, waited.filed {
-            let pair = report.pair
-            Task { [weak self] in
-                guard case .settled(let heat?) = await Relay.peerHeat(host: waited.serial, key: key) else { return }
-                self?.attachPeerHeat(heat, to: pair)
-            }
-        }
         history.removeAll { $0.serial == myCode || $0.serial == report.pair }
         history.insert(
             HistoryEntry(
@@ -843,7 +952,7 @@ final class MeterModel {
     }
 
     /// A log row or the home plate. Waiting picks up at the receipt, unread
-    /// opens 06, done reopens 08c; expired goes nowhere.
+    /// opens 06, done reopens 08c; expired and ended go nowhere.
     func open(_ entry: HistoryEntry) {
         switch entry.status {
         case .waiting:
@@ -856,7 +965,7 @@ final class MeterModel {
         case .done:
             guard let report = entry.report else { return }
             go(.historyReport, viewing: report)
-        case .expired:
+        case .expired, .ended:
             return
         }
     }
@@ -872,7 +981,6 @@ final class MeterModel {
         answers = reading.answers.map { Optional($0) }
         snapshotPalette = entry.palette
         myHeat = entry.heat
-        myKey = entry.key
         sent = true
         copied = false
         // Picked up from the log or from home's plate; back returns there.
@@ -880,103 +988,240 @@ final class MeterModel {
         go(.receipt)
     }
 
-    // MARK: Relay
+    // MARK: Ending a round
 
-    /// How often a waiting serial asks the relay: briskly while its receipt
+    /// Home's 結束這一輪 on a waiting entry, and its confirmation.
+    func askEndRound(_ entry: HistoryEntry) {
+        confirmingEnd = entry.id
+    }
+
+    func confirmEndRound() {
+        guard let id = confirmingEnd else { return }
+        confirmingEnd = nil
+        Task { [weak self] in await self?.endRound(id) }
+    }
+
+    /// The host ends a waiting round: its serial can't be used any more.
+    /// False when it couldn't be ended: offline, or the guest finished first
+    /// (the result is then fetched straight away).
+    @discardableResult
+    private func endRound(_ id: HistoryEntry.ID) async -> Bool {
+        guard let entry = history.first(where: { $0.id == id && $0.status == .waiting }) else { return true }
+        if let pairing = entry.pairingId {
+            guard let answer = await PairingServer.cancel(id: pairing, pressed: true) else {
+                showToast("連不上配對伺服器，稍後再試")
+                return false
+            }
+            if !answer.ok && answer.error == "done" {
+                lastAsk = .distantPast
+                showToast("對方剛好測完了，結果馬上出來")
+                return false
+            }
+        }
+        // A round not yet open on the server is cancelled once it opens (see `openRound`).
+        guard let index = history.firstIndex(where: { $0.id == id }), history[index].status == .waiting else {
+            return true
+        }
+        history[index].status = .ended
+        history[index].heat = nil
+        answeringIds.remove(id)
+        return true
+    }
+
+    // MARK: Pairing server
+
+    /// How often a waiting round asks the server: briskly while its receipt
     /// is on screen, slowly from anywhere else.
     private static let askEvery: (onReceipt: TimeInterval, elsewhere: TimeInterval) = (5, 20)
     private static let resendEvery: TimeInterval = 10
-    /// The relay's clock and this phone's needn't agree to the second.
+    /// The server's clock and this phone's needn't agree to the second.
     private static let clockSlack: TimeInterval = 10 * 60
-    private static let heatAttempts = 3
+    /// How long the guest's locked reading waits on the server before the
+    /// report shows anyway; the round then keeps going in the background.
+    private static let finishWait: Duration = .milliseconds(2500)
 
-    /// Runs once a second: pushes a guest's reply out, and asks after the
-    /// host's waiting serials.
-    private func tickRelay() {
+    /// What became of a guest's finished round.
+    enum FinishOutcome {
+        /// Filed, or still on its way (it is retried): show the report.
+        case report
+        /// The host ended the round first.
+        case ended
+        /// Someone else took it.
+        case used
+    }
+
+    /// The guest's finished round goes to the server. Answers as soon as the
+    /// server does, or after `finishWait` with `.report` while it keeps trying.
+    private func finishRound() async -> FinishOutcome {
+        guard let host = peerCode, let pairing = pairingId else { return .report }
+        let sending = UnsentReply(host: host, guest: myCode, since: .now, heat: myHeat, pairing: pairing)
+        unsentReply = sending
+        lastSend = .now
+        // Settled whenever it answers, even after the report went ahead without it.
+        let finishing = Task { [weak self] () -> FinishOutcome in
+            let answer = await PairingServer.finish(id: pairing, code: sending.guest, heat: sending.heat)
+            return self?.settleFinish(sending, answer) ?? .report
+        }
+        return await withTaskGroup(of: FinishOutcome?.self) { group in
+            group.addTask { await finishing.value }
+            group.addTask {
+                try? await Task.sleep(for: Self.finishWait)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? .report
+        }
+    }
+
+    /// What the server said to a guest's finished round. Nil (no answer yet)
+    /// leaves it to be sent again.
+    @discardableResult
+    private func settleFinish(_ sending: UnsentReply, _ answer: PairingServer.Answer?) -> FinishOutcome {
+        guard let answer else { return .report }
+        if unsentReply?.guest == sending.guest { unsentReply = nil }
+        guard answer.ok else {
+            switch answer.error {
+            case "ended": return .ended
+            case "used": return .used
+            // Refused for some other reason: nothing more to send.
+            default: return .report
+            }
+        }
+        if let heat = answer.hostHeat, HeatGrid.isGrid(heat) {
+            let pair = [sending.host, sending.guest].sorted().joined(separator: " × ")
+            if !attachPeerHeat(heat, to: pair) { arrivedHeat = (pair, heat) }
+        }
+        return .report
+    }
+
+    /// Runs once a second: sends a guest's finished round on, opens the
+    /// host's new rounds, and asks after the ones waiting.
+    private func tickServer() {
         let now = Date.now
 
         if let reply = unsentReply, now.timeIntervalSince(lastSend) >= Self.resendEvery {
             lastSend = now
             Task { [weak self] in
-                let answer = await Relay.send(host: reply.host, guest: reply.guest, key: reply.key, heat: reply.heat)
-                guard let self else { return }
-                if let heat = answer.heat, HeatGrid.isGrid(heat) {
-                    let pair = [reply.host, reply.guest].sorted().joined(separator: " × ")
-                    if !self.attachPeerHeat(heat, to: pair) { self.arrivedHeat = (pair, heat) }
-                }
-                guard answer.sent == .settled, self.unsentReply?.guest == reply.guest else { return }
-                self.unsentReply = nil
+                let answer = await PairingServer.finish(id: reply.pairing, code: reply.guest, heat: reply.heat)
+                self?.settleFinish(reply, answer)
             }
         }
 
-        let waiting = history.filter { $0.status == .waiting }
+        let waiting = history.filter { $0.status == .waiting && $0.usesServer }
 
-        let unfiled = waiting.filter { $0.key != nil && !$0.filed }
+        let unfiled = waiting.filter { !$0.filed }
         if !unfiled.isEmpty, !filing, now.timeIntervalSince(lastFile) >= Self.resendEvery {
             lastFile = now
             filing = true
             Task { [weak self] in
                 for entry in unfiled.prefix(3) {
-                    guard let key = entry.key,
-                          await Relay.file(host: entry.serial, key: key, heat: entry.heat) == .settled,
-                          let self, let index = self.history.firstIndex(where: { $0.id == entry.id }) else { continue }
-                    self.history[index].filed = true
+                    await self?.openRound(entry.id)
                 }
                 self?.filing = false
             }
         }
 
-        guard !waiting.isEmpty, !asking else { return }
-        let shown = screen == .receipt ? waiting.first { $0.serial == myCode } : nil
+        askServer(waiting, now: now)
+    }
+
+    /// Opens a waiting entry's round on the server. A serial someone else has
+    /// open already is minted again, while it is still only on this screen.
+    private func openRound(_ id: HistoryEntry.ID) async {
+        guard let entry = history.first(where: { $0.id == id }), !entry.filed,
+              let answer = await PairingServer.create(code: entry.serial, heat: entry.heat),
+              let index = history.firstIndex(where: { $0.id == id }) else { return }
+        if answer.ok, let pairing = answer.id {
+            history[index].pairingId = pairing
+            history[index].filed = true
+            // Ended while it was opening.
+            if history[index].status != .waiting {
+                Task { _ = await PairingServer.cancel(id: pairing) }
+            }
+            return
+        }
+        if answer.error == "code_taken", let reading = SerialCodec.decode(entry.serial),
+           entry.serial == myCode, !handedOff {
+            let fresh = SerialCodec.make(questions: reading.questions, answers: reading.answers, avoiding: entry.serial)
+            history[index].serial = fresh
+            myCode = fresh
+            lastFile = .distantPast
+            return
+        }
+        // Can't be opened: nobody will be able to answer it.
+        guard history[index].status == .waiting else { return }
+        history[index].status = .expired
+    }
+
+    /// Asks the server after the waiting rounds: the one on screen briskly,
+    /// the rest slowly.
+    private func askServer(_ waiting: [HistoryEntry], now: Date) {
+        let open = waiting.filter { $0.filed && $0.pairingId != nil }
+        guard !open.isEmpty, !asking else { return }
+        let shown = screen == .receipt ? open.first { $0.serial == myCode } : nil
         let every = shown == nil ? Self.askEvery.elsewhere : Self.askEvery.onReceipt
         guard now.timeIntervalSince(lastAsk) >= every else { return }
         lastAsk = now
         asking = true
         // The one on screen, or else the newest few.
-        let entries = shown.map { [$0] } ?? Array(waiting.prefix(3))
+        let entries = shown.map { [$0] } ?? Array(open.prefix(3))
         Task { [weak self] in
             for entry in entries {
-                guard let reply = await Relay.reply(for: entry.serial) else { continue }
-                // The guest's grid comes with it, for this host's key. A fetch
-                // that fails is tried again on the next few asks before the
-                // report goes ahead without it.
-                var peerHeat: String?
-                if let key = entry.key, self?.history.first(where: { $0.id == entry.id })?.filed == true {
-                    switch await Relay.peerHeat(host: entry.serial, key: key) {
-                    case .settled(let heat):
-                        peerHeat = heat
-                    case .retry:
-                        let tries = (self?.heatTries[entry.id] ?? 0) + 1
-                        self?.heatTries[entry.id] = tries
-                        if tries < Self.heatAttempts { continue }
-                    }
-                }
-                self?.heatTries[entry.id] = nil
-                self?.receive(reply, for: entry.id, peerHeat: peerHeat)
+                guard let pairing = entry.pairingId,
+                      let answer = await PairingServer.status(id: pairing) else { continue }
+                self?.settleStatus(answer, for: entry.id)
             }
             self?.asking = false
         }
     }
 
-    /// A reply came back through the relay: the waiting entry becomes the
+    private static let finishedAtFormat: ISO8601DateFormatter = {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return format
+    }()
+
+    /// What the server said about a waiting round.
+    private func settleStatus(_ answer: PairingServer.Answer, for id: HistoryEntry.ID) {
+        guard let index = history.firstIndex(where: { $0.id == id }), history[index].status == .waiting else { return }
+        let status = answer.ok ? (answer.status ?? "waiting") : "expired"
+        switch status {
+        case "done":
+            guard let guest = answer.guestCode else { return }
+            answeringIds.remove(id)
+            let at = answer.finishedAt.flatMap { Self.finishedAtFormat.date(from: $0) }
+            receive(guest: guest, at: at, for: id, peerHeat: answer.guestHeat)
+        case "cancelled", "expired":
+            history[index].status = status == "cancelled" ? .ended : .expired
+            history[index].heat = nil
+            answeringIds.remove(id)
+        default:
+            // Waiting, or the guest is measuring: the receipt says which.
+            if status == "answering" {
+                answeringIds.insert(id)
+            } else {
+                answeringIds.remove(id)
+            }
+        }
+    }
+
+    /// A reply came back through the server: the waiting entry becomes the
     /// finished pair, unread. On its own receipt, that turns 05a into 05b.
-    private func receive(_ reply: Relay.Reply, for id: HistoryEntry.ID, peerHeat: String? = nil) {
+    private func receive(guest: String, at: Date?, for id: HistoryEntry.ID, peerHeat: String? = nil) {
         guard let index = history.firstIndex(where: { $0.id == id }),
-              history[index].status == .waiting,
-              let guest = reply.guest else { return }
+              history[index].status == .waiting else { return }
         let entry = history[index]
-        // Same checks as typing it in on 02, plus: it can't predate the serial.
+        // Same checks as a serial typed in on 02, plus: it can't predate the serial.
         guard guest != entry.serial,
               let own = SerialCodec.decode(entry.serial),
               let theirs = SerialCodec.decode(guest),
               own.questions == theirs.questions else { return }
-        if let sentAt = entry.sentAt, let at = reply.at,
-           Date(timeIntervalSince1970: at / 1000) < sentAt.addingTimeInterval(-Self.clockSlack) {
+        if let sentAt = entry.sentAt, let at, at < sentAt.addingTimeInterval(-Self.clockSlack) {
             return
         }
 
         var report = report(host: entry.serial, guest: guest, questions: own.questions, palette: entry.palette)
-        // The grid lives on the report now, and the key has done its work.
+        // The grid lives on the report now.
         report.heat = entry.heat
         report.peerHeat = HeatGrid.isGrid(peerHeat) ? peerHeat : nil
         var paired = HistoryEntry(
@@ -1077,6 +1322,7 @@ final class MeterModel {
     func again() {
         myCode = ""
         peerCode = nil
+        pairingId = nil
         mode = .host
         questionIndex = 0
         answers = [nil, nil, nil]
@@ -1138,6 +1384,12 @@ final class MeterModel {
     }
 
     func clearHistory() {
+        // Rounds still out can't be answered once they are gone from here.
+        for entry in history where entry.status == .waiting {
+            guard let pairing = entry.pairingId else { continue }
+            Task { _ = await PairingServer.cancel(id: pairing) }
+        }
+        answeringIds.removeAll()
         history.removeAll()
         showToast("紀錄已清空")
     }

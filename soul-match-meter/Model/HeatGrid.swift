@@ -3,7 +3,7 @@ import Foundation
 
 /// The heat grid: a frozen thermal frame boiled down to 96 × 128 readings,
 /// one byte each, cold (0) to hot (255), carried as base64. It is what the
-/// two sides of a pair swap through the relay, and what the log keeps, so a
+/// two sides of a pair swap through the pairing server, and what the log keeps, so a
 /// report can show both people. Same format as `web/js/heat.js`, so the app
 /// and the web version read each other's.
 nonisolated enum HeatGrid {
@@ -15,7 +15,6 @@ nonisolated enum HeatGrid {
     private static let gridCharacters = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     )
-    private static let keyCharacters = CharacterSet(charactersIn: "0123456789abcdef")
 
     /// The width and height of the grid a text of this length holds.
     private static func size(of text: String) -> (Int, Int)? {
@@ -25,16 +24,6 @@ nonisolated enum HeatGrid {
     static func isGrid(_ text: String?) -> Bool {
         guard let text, size(of: text) != nil else { return false }
         return text.unicodeScalars.allSatisfy(gridCharacters.contains)
-    }
-
-    /// A key the relay hands a grid out for: 128 random bits, hex.
-    static func isKey(_ text: String?) -> Bool {
-        guard let text, text.utf8.count == 32 else { return false }
-        return text.unicodeScalars.allSatisfy(keyCharacters.contains)
-    }
-
-    static func newKey() -> String {
-        (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
     }
 
     /// Averages a `width` × `height` heat map down to the grid's readings.

@@ -20,7 +20,7 @@ struct SerialEntryScreen: View {
 
             HudPlate {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(model.mode == .host && !model.myCode.isEmpty ? "輸入對方回傳的序號" : "輸入對方的測量序號")
+                    Text("輸入對方的測量序號")
                         .font(IR.cjk(20, .bold))
                         .foregroundStyle(IR.onPlate)
 
@@ -38,6 +38,14 @@ struct SerialEntryScreen: View {
                     .id(model.codeError)
             }
 
+            // A stale serial offers to start a round of their own instead.
+            if !model.codeError.isEmpty && model.codeErrorOffersHost {
+                HStack {
+                    Spacer(minLength: 0)
+                    HudButton(title: "改成我先開始測", size: .small) { model.startHostInstead() }
+                }
+            }
+
             Spacer(minLength: 0)
 
             LazyVGrid(columns: columns, spacing: 6) {
@@ -47,7 +55,9 @@ struct SerialEntryScreen: View {
                 }
             }
 
-            HudButton(title: "確認序號", role: .primary) { model.submitCode() }
+            HudButton(title: model.joining ? "確認中…" : "確認序號", role: .primary, disabled: model.joining) {
+                model.submitCode()
+            }
         }
     }
 

@@ -799,6 +799,8 @@ struct EmptyState: View {
 /// outlined cancel and a white-hot confirm.
 struct ConfirmDialog: View {
     let title: String
+    /// A line under the question, when it needs one.
+    var note: String? = nil
     let confirmLabel: String
     var cancelLabel = "留著"
     let onCancel: () -> Void
@@ -809,6 +811,13 @@ struct ConfirmDialog: View {
             Text(title)
                 .font(IR.cjk(20, .bold))
                 .foregroundStyle(IR.onPlate)
+
+            if let note {
+                Text(note)
+                    .font(IR.cjk(13.5))
+                    .lineSpacing(4)
+                    .foregroundStyle(IR.onPlateVariant)
+            }
 
             HStack(spacing: 8) {
                 Button(action: onCancel) {
