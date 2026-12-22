@@ -1018,8 +1018,12 @@ final class MeterModel {
     private static let playPage = "https://vvayhuang.github.io/soul-match-meter/play/"
 
     private func share(_ code: String, sent: @escaping () -> Void) {
-        var items: [Any] = ["來測我們的靈魂配對度。我的序號是 \(code)"]
-        if let link = URL(string: "\(Self.playPage)?s=\(code)") { items.append(link) }
+        // The link goes in as its own item; the app it is sent to puts it
+        // after the pointing hand.
+        var items: [Any] = ["我測好了，序號 \(code)。點連結直接開始 👉"]
+        // LINE opens links in its own browser unless told otherwise; elsewhere
+        // the extra parameter does nothing, and the page drops it once read.
+        if let link = URL(string: "\(Self.playPage)?s=\(code)&openExternalBrowser=1") { items.append(link) }
         SharePresenter.share(items) { completed in
             if completed { sent() }
         }
