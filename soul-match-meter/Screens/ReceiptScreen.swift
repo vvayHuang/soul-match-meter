@@ -34,16 +34,19 @@ struct ReceiptScreen: View {
                 HudToast(tone: .info, message: "等待對方回傳。對方大概在洗澡。", blink: true)
             }
 
-            // One button out: copying is the hand-off. After it, copying
-            // again steps down; the result comes to this phone on its own,
-            // and takes the white-hot button when it does.
-            if model.replyArrived != nil {
+            // Handing the serial off comes first: sharing sends it with a
+            // link, copying sends it alone. After it, both step down; the
+            // result comes to this phone on its own, and takes the white-hot
+            // button when it does.
+            if model.replyArrived != nil || model.handedOff {
+                HudButton(title: "再分享一次") { model.shareCode() }
                 HudButton(title: "再複製一次") { model.copyCode() }
-                HudButton(title: "對方回傳了 · 看配對報告", role: .primary) { model.openArrivedReply() }
-            } else if model.handedOff {
-                HudButton(title: "再複製一次") { model.copyCode() }
+                if model.replyArrived != nil {
+                    HudButton(title: "對方回傳了 · 看配對報告", role: .primary) { model.openArrivedReply() }
+                }
             } else {
-                HudButton(title: "複製序號 · 去貼給對方", role: .primary) { model.copyCode() }
+                HudButton(title: "分享序號 · 傳給對方", role: .primary) { model.shareCode() }
+                HudButton(title: "複製序號 · 去貼給對方") { model.copyCode() }
             }
         }
         // Drawn in the palette it was measured in, not today's setting.
