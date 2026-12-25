@@ -97,6 +97,9 @@ button {
   appearance: none;
 }
 
+/* Focused by script to start from, not something to press. */
+[tabindex="-1"]:focus { outline: none; }
+
 button:focus-visible, [role="button"]:focus-visible {
   outline: 2px solid var(--thermal-70);
   outline-offset: 2px;

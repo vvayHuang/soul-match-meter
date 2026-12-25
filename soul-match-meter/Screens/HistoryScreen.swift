@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 08 · LOG — 24 hours of snapshots, which usually means none.
+/// 08 · LOG — every snapshot kept on this phone, until it is cleared.
 struct HistoryScreen: View {
     let model: MeterModel
 
@@ -53,7 +53,7 @@ struct HistoryScreen: View {
                             .foregroundStyle(IR.onPlate)
                             .padding(.top, 12)
 
-                        Text("本機只保存 24 小時內的快照。目前是空的，這很正常。")
+                        Text("測完的紀錄會一直留在本機，直到你清空。目前是空的，這很正常。")
                             .font(IR.cjk(12.5))
                             .lineSpacing(8)
                             .foregroundStyle(IR.onPlateVariant)
@@ -104,7 +104,7 @@ struct HistoryScreen: View {
     }
 }
 
-/// Thumbnail, serial (or pair) and meta, then the state. A row that opens
+/// Thumbnail, serial (or pair) and when it was measured, then the state. A row that opens
 /// something is outlined and points onward; waiting and unread rows also
 /// carry their semantic marker. Expired and ended rows are plain plate: data only.
 private struct HistoryRow: View {

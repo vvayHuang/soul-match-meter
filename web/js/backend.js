@@ -11,7 +11,8 @@
 
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './config.js';
 
-// Without both values, the web version keeps to the older relay.
+// Without both values there is nothing to call: every call answers null, as
+// it does offline.
 export const enabled = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 const BASE = SUPABASE_URL.replace(/\/+$/, '');
@@ -155,6 +156,7 @@ function token(pressed = false) {
 // Calls one of the database's functions, once more with a fresh token if the
 // first is turned away.
 async function rpc(name, args, { keepalive = false, pressed = false } = {}) {
+  if (!enabled) return null;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await call(`/rest/v1/rpc/${name}`, { token: await token(pressed), body: args, keepalive });
@@ -176,7 +178,8 @@ async function rpc(name, args, { keepalive = false, pressed = false } = {}) {
 // MARK: A (host)
 
 // A finished measuring: open a round for their serial, with their heat grid
-// when the pair photo is on. `{ ok, id }`; `code_taken` asks for another serial.
+// when the pair photo is on. `{ ok, id }`; `code_taken` asks for another
+// serial, `too_many` to wait.
 export function create(code, heat = null) {
   return rpc('create_pairing', { p_code: code, p_heat: heat });
 }
@@ -194,7 +197,8 @@ export function cancel(id, pressed = false) {
 
 // MARK: B (guest)
 
-// B entered a serial: `{ ok, id, host_code }`, or not_found, own_code, used or gone.
+// B entered a serial: `{ ok, id, host_code }`, or not_found, own_code, used,
+// gone or too_many.
 export function join(code) {
   return rpc('join_pairing', { p_code: code }, { pressed: true });
 }

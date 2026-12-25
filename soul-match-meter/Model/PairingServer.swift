@@ -49,7 +49,7 @@ enum PairingServer {
 
     /// A finished measuring: open a round for their serial, with their heat
     /// grid when the pair photo is on. `id` on success; `code_taken` asks for
-    /// another serial.
+    /// another serial, `too_many` to wait.
     static func create(code: String, heat: String?) async -> Answer? {
         await rpc("create_pairing", ["p_code": code, "p_heat": heat])
     }
@@ -67,7 +67,8 @@ enum PairingServer {
 
     // MARK: B (guest)
 
-    /// B entered a serial: `id` and `hostCode`, or not_found, own_code, used or gone.
+    /// B entered a serial: `id` and `hostCode`, or not_found, own_code, used,
+    /// gone or too_many.
     static func join(code: String) async -> Answer? {
         await rpc("join_pairing", ["p_code": code], pressed: true)
     }

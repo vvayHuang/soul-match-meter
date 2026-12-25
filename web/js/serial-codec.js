@@ -76,7 +76,7 @@ export function make(questions, answers, avoiding = null) {
   return PREFIX + data + checkDigit(data);
 }
 
-// A valid serial with a random draw and random answers — used by the RND key.
+// A valid serial with a random draw and random answers. Only the tests use it.
 export function random() {
   const answers = [];
   for (let i = 0; i < QUESTION_COUNT; i++) answers.push(randomInt(OPTIONS_PER_QUESTION));

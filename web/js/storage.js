@@ -3,7 +3,7 @@
 // Everything is wrapped: private browsing can refuse storage, and the game
 // must still play — it just can't be picked up again later.
 
-import { isGrid, isKey } from './heat.js';
+import { isGrid } from './heat.js';
 import { DEFAULT_PALETTE, isPalette } from './palette.js';
 
 const SAVED_KEY = 'meter.saved.web.v1';
@@ -45,16 +45,14 @@ export function loadHistory() {
         sentAt: typeof entry.sentAt === 'number' ? entry.sentAt : null,
         report,
         palette: isPalette(entry.palette) ? entry.palette : (report?.palette ?? DEFAULT_PALETTE),
-        // A waiting host's own grid, the key the reply's grid is fetched
-        // with, and whether the relay has that key yet.
+        // A waiting host's own grid.
         heat: isGrid(entry.heat) ? entry.heat : null,
-        key: isKey(entry.key) ? entry.key : null,
+        // Whether its round is open on the pairing server yet (see
+        // backend.js), and its id there.
         filed: entry.filed === true,
-        // Its round on the pairing server (see backend.js), once open.
         pairingId: typeof entry.pairingId === 'string' ? entry.pairingId : null,
         // Whether its serial has left this browser. Saved before it was kept:
-        // relay entries were logged once copied, and the first server ones
-        // can't tell, so neither asks to be handed out.
+        // those entries can't tell, so they don't ask to be handed out.
         handedOff: entry.handedOff !== false,
       };
     });
@@ -65,25 +63,24 @@ export function loadHistory() {
 
 const UNSENT_KEY = 'meter.unsent.web.v1';
 
-// A guest's reply the relay hasn't taken yet: `{ host, guest, since }`, plus
-// `key` and `heat` when the pair photo was on, and `pairing`, the round's id,
-// when it goes to the pairing server. Null when there is none.
+// A guest's finished round the pairing server hasn't taken yet: `{ host,
+// guest, since, pairing }`, with the round's id, plus `heat` when the pair
+// photo was on. Null when there is none.
 export function loadUnsentReply() {
   try {
     const reply = JSON.parse(localStorage.getItem(UNSENT_KEY));
     const whole = reply
       && typeof reply.host === 'string'
       && typeof reply.guest === 'string'
-      && typeof reply.since === 'number';
+      && typeof reply.since === 'number'
+      && typeof reply.pairing === 'string';
     if (!whole) return null;
-    const key = isKey(reply.key) ? reply.key : null;
     return {
       host: reply.host,
       guest: reply.guest,
       since: reply.since,
-      key,
-      heat: key && isGrid(reply.heat) ? reply.heat : null,
-      pairing: typeof reply.pairing === 'string' ? reply.pairing : null,
+      heat: isGrid(reply.heat) ? reply.heat : null,
+      pairing: reply.pairing,
     };
   } catch {
     return null;

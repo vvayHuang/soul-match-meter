@@ -4,7 +4,8 @@ import SwiftUI
 struct SerialEntryScreen: View {
     let model: MeterModel
 
-    private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "RND", "0", "DEL"]
+    /// Nil is the gap beside 0.
+    private let keys: [String?] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", nil, "0", "DEL"]
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
 
     private var inputView: String {
@@ -50,22 +51,18 @@ struct SerialEntryScreen: View {
 
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(keys, id: \.self) { key in
-                    KeypadKey(label: key) { model.tapKey(key) }
-                        .accessibilityLabel(keyName(key))
+                    if let key {
+                        KeypadKey(label: key) { model.tapKey(key) }
+                            .accessibilityLabel(key == "DEL" ? "刪除" : key)
+                    } else {
+                        Color.clear
+                    }
                 }
             }
 
             HudButton(title: model.joining ? "確認中…" : "確認序號", role: .primary, disabled: model.joining) {
                 model.submitCode()
             }
-        }
-    }
-
-    private func keyName(_ key: String) -> String {
-        switch key {
-        case "RND": "隨機序號"
-        case "DEL": "刪除"
-        default: key
         }
     }
 }

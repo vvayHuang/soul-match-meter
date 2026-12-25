@@ -20,6 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Nothing is published unless the web version's tests pass.
+      - name: Test the web version
+        run: node --test tests/web/*.test.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/jekyll-build-pages@v1
         with:
@@ -31,15 +34,19 @@ jobs:
         run: sudo cp -r web _site/play
       # Where the pairing server is: the repository's Actions variables
       # SUPABASE_URL and SUPABASE_ANON_KEY (Settings → Secrets and variables →
-      # Actions → Variables). Without them the web version keeps to the relay.
+      # Actions → Variables). Without them nobody could pair, so the deploy
+      # fails instead.
       # The anon key is public by design; the database decides what it allows.
       - name: Point the web version at Supabase
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        # Named, so that a failure ahead of the pipe fails the step.
+        shell: bash
         run: |
           node -e '
             const { SUPABASE_URL: url = "", SUPABASE_ANON_KEY: key = "" } = process.env;
+            if (!url.trim() || !key.trim()) throw new Error("SUPABASE_URL and SUPABASE_ANON_KEY have to be set");
             process.stdout.write(`export const SUPABASE_URL = ${JSON.stringify(url.trim())};\nexport const SUPABASE_ANON_KEY = ${JSON.stringify(key.trim())};\n`);
           ' | sudo tee _site/play/js/config.js > /dev/null
       # Browsers keep these files for ten minutes, and their names never

@@ -62,14 +62,6 @@ enum SerialCodec {
         return prefix + data + String(checkDigit(data))
     }
 
-    /// A valid serial with a random draw and random answers — used by the RND key.
-    static func random() -> String {
-        make(
-            questions: randomQuestions(),
-            answers: (0..<questionCount).map { _ in Int.random(in: 0..<optionsPerQuestion) }
-        )
-    }
-
     /// Accepts "SM-123456" or "123456". Returns nil when the length or the
     /// check digit is wrong, or the data is out of range.
     static func decode(_ serial: String) -> Reading? {

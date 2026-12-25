@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { GRID_H, GRID_W, isGrid, isKey, newKey, pack, stretch, unpack } from '../../web/js/heat.js';
+import { GRID_H, GRID_W, isGrid, pack, stretch, unpack } from '../../web/js/heat.js';
 
 const W = 192;
 const H = 256;
@@ -57,14 +57,9 @@ test('a grid of the first, smaller size still opens', () => {
   assert.ok(Math.abs(out[1000] - 128 / 255) < 1e-6);
 });
 
-test('only a whole grid and a whole key pass', () => {
+test('only a whole grid passes', () => {
   assert.equal(unpack('AAAA'), null);
   assert.ok(!isGrid('A'.repeat(8192)));
   assert.ok(!isGrid(`${'A'.repeat(16383)}!`));
   assert.ok(!isGrid(null));
-  const key = newKey();
-  assert.ok(isKey(key));
-  assert.notEqual(key, newKey());
-  assert.ok(!isKey(key.toUpperCase().replace(/[0-9]/g, 'A')));
-  assert.ok(!isKey(key.slice(1)));
 });

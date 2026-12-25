@@ -1,10 +1,9 @@
 // The heat grid: a frozen thermal frame boiled down to 96 × 128 readings, one
 // byte each, cold (0) to hot (255). It is what the two sides of a pair swap
-// through the relay, and what the log keeps, so a report can show both people.
-// It carries no colour — half the sensor's resolution each way, which is
-// about all the detail the diffused frame holds.
-//
-// Web only for now: the app neither sends nor reads one.
+// through the pairing server, and what the log keeps, so a report can show
+// both people. It carries no colour — half the sensor's resolution each way,
+// which is about all the detail the diffused frame holds. The app's is
+// soul-match-meter/Model/HeatGrid.swift, in the same format.
 
 import { lut } from './palette.js';
 
@@ -13,8 +12,6 @@ export const GRID_H = 128;
 // The first grids were 48 × 64. Ones already in a log still open.
 const SIZES = [[GRID_W, GRID_H], [48, 64]];
 
-// A key the relay hands a grid out for: 128 random bits, hex.
-const KEY_PATTERN = /^[0-9a-f]{32}$/;
 const GRID_PATTERN = /^[A-Za-z0-9+/]+$/;
 
 // The width and height of the grid a text of this length holds, or undefined.
@@ -24,15 +21,6 @@ function sizeOf(text) {
 
 export function isGrid(text) {
   return typeof text === 'string' && sizeOf(text) !== undefined && GRID_PATTERN.test(text);
-}
-
-export function isKey(text) {
-  return typeof text === 'string' && KEY_PATTERN.test(text);
-}
-
-export function newKey() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 // Averages a `width` × `height` heat map down to the grid. `low` and `span`

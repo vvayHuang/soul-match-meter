@@ -5,7 +5,7 @@
 // built once when the screen opens, `update` patches it when the model
 // changes, `destroy` drops whatever the screen set going.
 
-import { INTRO, TEXT } from './content.js';
+import { INTRO, SCREEN_NAMES, TEXT } from './content.js';
 import { deliver, renderReport } from './export.js';
 import * as model from './model.js';
 import { PALETTES, cssStops } from './palette.js';
@@ -28,8 +28,10 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
+// Takes the focus when it opens (see main.js), so a keyboard or a screen
+// reader starts from its top.
 function screen(name, ...children) {
-  return h('div', { class: `screen ${name}` }, ...children);
+  return h('div', { class: `screen ${name}`, role: 'group', 'aria-label': SCREEN_NAMES[name], tabindex: '-1' }, ...children);
 }
 
 function chip(text, variant = '') {
@@ -58,19 +60,49 @@ function spacer() {
   return h('div', { class: 'spacer' });
 }
 
-// A question over the screen, with a way back and a way on.
-function dialog(title, note, keepLabel, onKeep, goLabel, onGo) {
-  return h(
+// Puts a question over the screen `el`, with a way back and a way on. The way
+// back has the focus, and Esc takes it; nothing behind the question answers
+// until it closes. Returns the function that closes it.
+function openDialog(el, title, note, keepLabel, onKeep, goLabel, onGo) {
+  const opener = document.activeElement;
+  const behind = Array.from(el.children);
+  const keep = button(keepLabel, onKeep);
+  const overlay = h(
     'div',
-    { class: 'overlay' },
+    {
+      class: 'overlay',
+      // Focusable, so a click beside the question doesn't take Esc away.
+      tabindex: '-1',
+      onkeydown: (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        onKeep();
+      },
+    },
     h(
       'div',
-      { class: 'dialog', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title },
+      {
+        class: 'dialog',
+        role: 'alertdialog',
+        'aria-modal': 'true',
+        'aria-label': title,
+        'aria-describedby': note && 'dialog-note',
+      },
       h('h2', { class: 'dialog-title' }, title),
-      note && h('p', { class: 'dialog-note' }, note),
-      h('div', { class: 'dialog-actions' }, button(keepLabel, onKeep), button(goLabel, onGo, true)),
+      note && h('p', { class: 'dialog-note', id: 'dialog-note' }, note),
+      h('div', { class: 'dialog-actions' }, keep, button(goLabel, onGo, true)),
     ),
   );
+  for (const each of behind) each.inert = true;
+  el.append(overlay);
+  keep.focus();
+  return () => {
+    overlay.remove();
+    for (const each of behind) each.inert = false;
+    // Back to the button that asked, if it is still there.
+    if (el.contains(opener)) opener.focus();
+    else el.focus({ preventScroll: true });
+  };
 }
 
 // 網路不穩，重試中, and a way to try now instead of at the next turn of the
@@ -265,7 +297,7 @@ function home() {
   let shownOffline = null;
   let shownNotice = null;
   let shownDialog = null;
-  let overlay = null;
+  let closeDialog = null;
   const update = () => {
     const entry = model.plate();
     const plate = entry ? `${entry.id}:${entry.status}:${entry.handedOff}:${model.hoursLeft(entry)}` : '';
@@ -310,10 +342,11 @@ function home() {
     else if (state.confirmingJoin) want = 'join';
     if (want !== shownDialog) {
       shownDialog = want;
-      overlay?.remove();
-      overlay = null;
+      closeDialog?.();
+      closeDialog = null;
       if (want === 'end') {
-        overlay = dialog(
+        closeDialog = openDialog(
+          el,
           TEXT.confirmEndTitle,
           TEXT.confirmEndNote,
           TEXT.confirmKeep,
@@ -322,7 +355,8 @@ function home() {
           () => model.confirmEndRound(),
         );
       } else if (want === 'new') {
-        overlay = dialog(
+        closeDialog = openDialog(
+          el,
           TEXT.confirmNewTitle,
           TEXT.confirmNewNote,
           TEXT.confirmKeep,
@@ -331,7 +365,8 @@ function home() {
           () => model.confirmNewRound(),
         );
       } else if (want === 'join') {
-        overlay = dialog(
+        closeDialog = openDialog(
+          el,
           TEXT.confirmJoinTitle,
           TEXT.confirmJoinNote,
           TEXT.confirmKeep,
@@ -340,7 +375,6 @@ function home() {
           () => model.confirmJoin(),
         );
       }
-      if (overlay) el.append(overlay);
     }
   };
 
@@ -378,13 +412,8 @@ function home() {
 // MARK: 02 · SERIAL — six digits (the last one is a check digit) and one
 // error line.
 
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'RND', '0', 'DEL'];
-
-function keyName(key) {
-  if (key === 'RND') return TEXT.keyRandom;
-  if (key === 'DEL') return TEXT.keyDelete;
-  return key;
-}
+// Null is the gap beside 0.
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', null, '0', 'DEL'];
 
 function serial() {
   const value = h('div', { class: 'serial-value' });
@@ -436,7 +465,7 @@ function serial() {
       h(
         'div',
         { class: 'plate' },
-        h('div', { class: 'serial-title' }, model.enteringReply() ? TEXT.serialTitleReply : TEXT.serialTitleGuest),
+        h('div', { class: 'serial-title' }, TEXT.serialTitle),
         value,
       ),
       errorSlot,
@@ -445,16 +474,16 @@ function serial() {
       h(
         'div',
         { class: 'keypad' },
-        KEYS.map((key) => h(
+        KEYS.map((key) => (key === null ? h('span') : h(
           'button',
           {
             class: `key press${key.length > 1 ? ' word' : ''}`,
             type: 'button',
-            'aria-label': keyName(key),
+            'aria-label': key === 'DEL' ? TEXT.keyDelete : key,
             onclick: () => model.tapKey(key),
           },
           key,
-        )),
+        ))),
       ),
       confirm,
     ),
@@ -485,15 +514,19 @@ function calibration() {
       // A fresh card per question, so each one rises in on its own.
       const plate = h(
         'div',
-        { class: 'plate question' },
+        { class: 'plate question', tabindex: '-1' },
         h('div', { class: 'question-no' }, String(index + 1).padStart(2, '0')),
         h('div', { class: 'question-text' }, question.text),
       );
       plate.style.flex = '1';
+      // The answer or the back button that led here is going away: the focus
+      // moves on to the question.
+      const held = options.contains(document.activeElement) || document.activeElement === back;
       card.replaceChildren(plate);
       options.replaceChildren(
         ...question.options.map((label, optionIndex) => button(label, () => model.pick(optionIndex))),
       );
+      if (held) plate.focus({ preventScroll: true });
     }
     // The chosen option turns white-hot.
     Array.from(options.children).forEach((option, optionIndex) => {
@@ -534,7 +567,7 @@ function hold() {
   // Dropping the measurement asks first. Gone once the reading locks.
   const close = iconButton('close', TEXT.close, () => model.askAbandon());
   let shownDropped = false;
-  let confirmation = null;
+  let closeDialog = null;
 
   // Pressing is the whole interaction. Lifting, leaving the target or having
   // the touch taken away all let go.
@@ -584,8 +617,9 @@ function hold() {
       droppedSlot.hidden = !line;
     }
 
-    if (state.confirmingAbandon && !confirmation) {
-      confirmation = dialog(
+    if (state.confirmingAbandon && !closeDialog) {
+      closeDialog = openDialog(
+        el,
         TEXT.abandonTitle,
         null,
         TEXT.abandonNo,
@@ -593,10 +627,9 @@ function hold() {
         TEXT.abandonYes,
         () => model.confirmAbandon(),
       );
-      el.append(confirmation);
-    } else if (!state.confirmingAbandon && confirmation) {
-      confirmation.remove();
-      confirmation = null;
+    } else if (!state.confirmingAbandon && closeDialog) {
+      closeDialog();
+      closeDialog = null;
     }
   };
   droppedSlot.hidden = true;
@@ -625,6 +658,7 @@ function receipt() {
   const actions = h('div', { class: 'receipt-actions' });
 
   let shown = null;
+  let buttons = {};
   const update = () => {
     const handedOff = model.handedOff();
     const arrived = state.replyArrived !== null;
@@ -637,11 +671,8 @@ function receipt() {
     const signature = `${handedOff}|${arrived}|${answering}|${opening}|${retrying}|${state.toast}`;
     if (signature === shown) return;
     shown = signature;
-    // With the pairing server, the result comes to the host on its own:
-    // there is no reply to type in.
-    const next = arrived
-      ? button(TEXT.receiptNextArrived, () => model.openArrivedReply(), true)
-      : !model.pairingServer && button(TEXT.receiptNextHost, () => model.enterPeerCode(), true);
+    // The result comes to the host on its own: there is no reply to type in.
+    const next = arrived && button(TEXT.receiptNextArrived, () => model.openArrivedReply(), true);
     const after = handedOff || arrived;
     // Sharing sends the serial with a link; copying, the serial alone.
     const share = model.canShare() && (after
@@ -651,6 +682,8 @@ function receipt() {
       ? button(after ? TEXT.receiptCopyAgain : TEXT.receiptCopy, () => model.copyCode())
       : button(TEXT.receiptCopy, () => model.copyCode(), true);
 
+    // Rebuilt under the focus: the same button gets it back.
+    const held = Object.keys(buttons).find((each) => buttons[each] === document.activeElement);
     actions.replaceChildren(
       ...[
         state.toast && toast(state.toast),
@@ -663,9 +696,11 @@ function receipt() {
         // the next step, if any, takes the white-hot button.
         share,
         copy,
-        after && next,
+        next,
       ].filter(Boolean),
     );
+    buttons = { share, copy, next };
+    if (held) (buttons[held] || copy).focus();
   };
   update();
 
@@ -751,7 +786,7 @@ function report({ archived = false, reducedMotion = false } = {}) {
   const offlineSlot = h('div', { class: 'pending-slot' });
   let shownOffline = null;
 
-  let confirmation = null;
+  let closeDialog = null;
   const el = screen(
     'report',
     h(
@@ -793,8 +828,9 @@ function report({ archived = false, reducedMotion = false } = {}) {
       bar.value.textContent = state.barsOn ? bar.metric.value : '0%';
       bar.fill.style.width = state.barsOn ? `${bar.metric.amount * 100}%` : '0';
     }
-    if (state.confirming && !confirmation) {
-      confirmation = dialog(
+    if (state.confirming && !closeDialog) {
+      closeDialog = openDialog(
+        el,
         TEXT.confirmTitle,
         null,
         TEXT.confirmNo,
@@ -802,10 +838,9 @@ function report({ archived = false, reducedMotion = false } = {}) {
         TEXT.confirmYes,
         () => model.again(),
       );
-      el.append(confirmation);
-    } else if (!state.confirming && confirmation) {
-      confirmation.remove();
-      confirmation = null;
+    } else if (!state.confirming && closeDialog) {
+      closeDialog();
+      closeDialog = null;
     }
   };
   update();
@@ -913,7 +948,7 @@ function settings() {
   return { el, update };
 }
 
-// MARK: 08 · LOG — 24 hours of snapshots, which usually means none.
+// MARK: 08 · LOG — every snapshot kept on this browser, until it is cleared.
 
 function logState(entry) {
   switch (entry.status) {
@@ -926,7 +961,7 @@ function logState(entry) {
   }
 }
 
-// Thumbnail, serial (or pair) and meta, then the state. A row that opens
+// Thumbnail, serial (or pair) and when it was measured, then the state. A row that opens
 // something is outlined and points onward; waiting and unread rows also carry
 // their semantic marker. Expired rows are plain plate: data only.
 function logRow(entry) {
@@ -967,7 +1002,7 @@ function history() {
   const passing = toastSlot();
   let shown = null;
   let shownDialog = null;
-  let overlay = null;
+  let closeDialog = null;
 
   const update = () => {
     passing.update();
@@ -976,8 +1011,9 @@ function history() {
     const note = !state.confirmingClear ? null : waiting ? TEXT.confirmClearNoteWaiting : TEXT.confirmClearNote;
     if (note !== shownDialog) {
       shownDialog = note;
-      overlay?.remove();
-      overlay = note && dialog(
+      closeDialog?.();
+      closeDialog = note && openDialog(
+        el,
         TEXT.confirmClearTitle,
         note,
         TEXT.confirmKeep,
@@ -985,7 +1021,6 @@ function history() {
         TEXT.confirmClearYes,
         () => model.clearHistory(),
       );
-      if (overlay) el.append(overlay);
     }
     const signature = state.history.map((entry) => `${entry.id}:${entry.status}`).join(',');
     if (signature === shown) return;

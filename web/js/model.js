@@ -5,15 +5,13 @@
 // pairing server only carries the guest's serial back to the host — and, with
 // the pair photo on, each side's heat grid to the other (see heat.js).
 //
-// The pairing server is Supabase when it is set up (see backend.js and
-// config.js): one round per serial, used once, which the host can end. Until
-// then it is the older Cloudflare relay (relay.js).
+// The pairing server is Supabase (see backend.js and config.js): one round
+// per serial, used once, which the host can end.
 
 import * as Backend from './backend.js';
 import * as Camera from './camera.js';
-import { QUESTION_BANK, SNAPSHOT_META, TEXT } from './content.js';
+import { QUESTION_BANK, TEXT } from './content.js';
 import * as Heat from './heat.js';
-import * as Relay from './relay.js';
 import { computeReport } from './report.js';
 import * as Codec from './serial-codec.js';
 import * as Shutter from './shutter.js';
@@ -71,10 +69,9 @@ export const state = {
   // The palette this measurement was taken in. Its receipt and report keep
   // it, even if the setting changes while it waits for the reply.
   snapshotPalette: FACTORY_SETTINGS.palette,
-  // This measurement's heat grid, and the key the other side's grid comes
-  // back for. Both null when the pair photo was off when it was taken.
+  // This measurement's heat grid. Null when the pair photo was off when it
+  // was taken.
   myHeat: null,
-  myKey: null,
 
   // Report
   barsOn: false,
@@ -113,9 +110,6 @@ export const state = {
   offline: false,
 };
 
-// Whether pairing goes through Supabase rather than the relay.
-export const pairingServer = Backend.enabled;
-
 let reducedMotion = false;
 // Digits from a `?s=` link, held until the boot sequence (and the first
 // run's introduction) hands over.
@@ -137,20 +131,18 @@ let scoreTimer;
 let answerTimer = null;
 let toastTimer;
 
-// Relay
-// A guest's reply the relay hasn't taken yet; retried until it has, and kept
-// across reloads so closing the page doesn't strand the host.
+// Pairing server
+// A guest's finished round the server hasn't taken yet; retried until it has,
+// and kept across reloads so closing the page doesn't strand the host.
 let unsentReply = null;
 let lastSend = 0;
 let lastAsk = 0;
 let asking = false;
-// A waiting host's key the relay hasn't taken yet is retried the same way.
+// A host's round not yet open there is retried the same way.
 let lastFile = 0;
 let filing = false;
 // A guest's finished round is on its way to the server right now.
 let sendingReply = false;
-// How many times fetching a reply's grid has failed, by entry id.
-const heatTries = new Map();
 // Ids of waiting entries whose guest is measuring right now.
 const answeringIds = new Set();
 // The host's grid, when it came back before the guest's report was recorded.
@@ -182,7 +174,7 @@ export function init(options = {}) {
   let lastLog = logSignature();
   setInterval(() => {
     expireStale();
-    tickRelay();
+    tickServer();
     const log = logSignature();
     if (log !== lastLog) {
       lastLog = log;
@@ -279,7 +271,7 @@ export function handedOff() {
   return state.sent || state.copied;
 }
 
-// The receipt's round is being answered right now (pairing server only).
+// The receipt's round is being answered right now.
 export function answering() {
   const entry = state.history.find((each) => each.serial === state.myCode && each.status === 'waiting');
   return Boolean(entry && answeringIds.has(entry.id));
@@ -288,7 +280,6 @@ export function answering() {
 // The receipt's round isn't open on the pairing server yet: the serial can't
 // be answered until it is (it keeps trying in the background).
 export function opening() {
-  if (!pairingServer) return false;
   const entry = state.history.find((each) => each.serial === state.myCode && each.status === 'waiting');
   return Boolean(entry && !entry.filed);
 }
@@ -296,8 +287,7 @@ export function opening() {
 // Something is waiting on the pairing server: a round to open or to ask
 // after, or a guest's finished round to send.
 function awaitingServer() {
-  if (!pairingServer) return false;
-  return Boolean(unsentReply?.pairing) || state.history.some((entry) => entry.status === 'waiting');
+  return unsentReply !== null || state.history.some((entry) => entry.status === 'waiting');
 }
 
 // 網路不穩，重試中: the server didn't answer, and something is waiting on it.
@@ -307,7 +297,7 @@ export function retrying() {
 
 // The guest's finished round hasn't reached the server yet, for want of an answer.
 export function replyStuck() {
-  return state.offline && Boolean(unsentReply?.pairing);
+  return state.offline && unsentReply !== null;
 }
 
 // Whether the receipt can open the system share sheet.
@@ -414,28 +404,10 @@ export function finishIntro() {
   finishBoot();
 }
 
-// A serial that arrived in the URL. When it answers a draw this browser is
-// still waiting on, it is that reply: back to that receipt's serial entry.
-// Otherwise it is an invitation, entered as a guest would. Either way it is
-// only filled in — nothing starts until the user confirms it.
+// A serial that arrived in the URL is an invitation, entered as a guest
+// would. It is only filled in: nothing starts until the user confirms it.
+// Home asks first if a round of this browser's own is still out.
 function openLink(digits) {
-  const reading = Codec.decode(Codec.PREFIX + digits);
-  // With the pairing server the host never types a reply in, so a link is
-  // always an invitation.
-  const waiting = !pairingServer && reading && state.history.find((entry) => {
-    if (entry.status !== 'waiting') return false;
-    const own = Codec.decode(entry.serial);
-    return own !== null && sameSet(own.questions, reading.questions);
-  });
-  if (waiting) {
-    restore(waiting);
-    state.codeError = '';
-    state.codeErrorAction = null;
-    state.input = digits;
-    go('serial');
-    return;
-  }
-  // An invitation. Home asks first if a round of this browser's own is still out.
   go('home');
   startGuest(digits);
 }
@@ -538,21 +510,8 @@ export function codeErrorAction() {
   startHost();
 }
 
-// Host, after copying: type in the serial the other person sent back.
-export function enterPeerCode() {
-  state.input = '';
-  state.codeError = '';
-  go('serial');
-}
-
-// Whether serial entry is for the reply to a measurement already made here.
-export function enteringReply() {
-  return state.mode === 'host' && state.myCode !== '';
-}
-
-// Back from serial entry: a host who already measured returns to the receipt.
 export function serialBack() {
-  go(enteringReply() ? 'receipt' : 'home');
+  go('home');
 }
 
 // Back from the receipt, to wherever it was opened from.
@@ -565,9 +524,6 @@ export function receiptBack() {
 export function tapKey(label) {
   if (label === 'DEL') {
     state.input = state.input.slice(0, -1);
-  } else if (label === 'RND') {
-    // Easter egg: a valid serial from a random stranger's soul.
-    state.input = Codec.random().slice(Codec.PREFIX.length);
   } else {
     if (state.input.length >= Codec.LENGTH) return;
     state.input += label;
@@ -587,27 +543,12 @@ export function submitCode() {
   if (state.joining) return;
   if (state.input.length < Codec.LENGTH) return fail(TEXT.errShort(Codec.LENGTH));
   const code = Codec.PREFIX + state.input;
-  const reading = Codec.decode(code);
-  if (!reading) return fail(TEXT.errChecksum);
-  if (code === state.myCode) return fail(TEXT.errOwn);
-
-  if (enteringReply()) {
-    // Host already measured: the reply must answer the same draw.
-    if (!sameSet(reading.questions, state.questionSet)) return fail(TEXT.errWrongSet);
-    state.peerCode = code;
-    go('report');
-  } else if (pairingServer) {
-    // One of this browser's own rounds, still out.
-    if (state.history.some((entry) => entry.status === 'waiting' && entry.serial === code)) return fail(TEXT.errOwn);
-    joinRound(code);
-  } else {
-    // Guest: answer whatever the host drew.
-    state.peerCode = code;
-    state.questionSet = reading.questions;
-    state.questionIndex = 0;
-    state.answers = [null, null, null];
-    go('calibration');
+  if (!Codec.isValid(code)) return fail(TEXT.errChecksum);
+  // This browser's own serial, or one of its rounds still out.
+  if (code === state.myCode || state.history.some((entry) => entry.status === 'waiting' && entry.serial === code)) {
+    return fail(TEXT.errOwn);
   }
+  joinRound(code);
 }
 
 // The guest takes the host's round on the pairing server. Nobody else can
@@ -617,6 +558,7 @@ const JOIN_ERRORS = {
   own_code: () => TEXT.errOwn,
   used: () => TEXT.errUsed,
   gone: () => TEXT.errGone,
+  too_many: () => TEXT.errTooMany,
 };
 
 async function joinRound(code) {
@@ -719,41 +661,24 @@ export function startHold() {
     const grid = Camera.takeSnapshot();
     // With the pair photo off, nothing of the frame is kept or sent.
     state.myHeat = state.pairPhoto ? grid : null;
-    state.myKey = state.pairPhoto ? Heat.newKey() : null;
     // A fresh serial hasn't been handed to anyone yet.
     state.sent = false;
     state.copied = false;
     receiptOrigin = 'home';
-    if (pairingServer && state.peerCode !== null && state.pairingId) {
+    if (state.peerCode !== null && state.pairingId) {
       // The guest finishes the host's round, and only then sees the report:
       // the host may have ended it meanwhile.
       emit();
       finishRound();
       return;
     }
-    // The guest's serial goes back to the host on its own.
-    if (state.peerCode !== null) {
-      setUnsentReply({
-        host: state.peerCode,
-        guest: state.myCode,
-        since: Date.now(),
-        key: state.myKey,
-        heat: state.myHeat,
-      });
-      lastSend = 0;
-    }
-    // With the pairing server, the host's round opens as soon as there is a
-    // serial to hand out, so it is never handed out before it can be used.
-    if (pairingServer && state.peerCode === null) {
-      logWaiting();
-      tickRelay();
-    }
+    // The host's round opens as soon as there is a serial to hand out, so it
+    // is never handed out before it can be used.
+    logWaiting();
+    tickServer();
     emit();
-    // Hold the locked reading on screen before moving on. The host gets a
-    // receipt to hand out. The guest's serial is already on its way back, so
-    // they go straight to the report.
-    const after = state.peerCode === null ? 'receipt' : 'report';
-    lockTimer = setTimeout(() => go(after), DUR_LOCK);
+    // Hold the locked reading on screen before moving on to the receipt.
+    lockTimer = setTimeout(() => go('receipt'), DUR_LOCK);
   }, 50);
   emit();
 }
@@ -767,7 +692,6 @@ async function finishRound() {
     host: state.peerCode,
     guest: state.myCode,
     since: Date.now(),
-    key: state.myKey,
     heat: state.myHeat,
     pairing: state.pairingId,
   };
@@ -869,6 +793,8 @@ function copyBySelection(text) {
   holder.value = text;
   holder.readOnly = true;
   holder.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+  // Selecting takes the focus; the button pressed gets it back.
+  const focused = document.activeElement;
   document.body.append(holder);
   holder.select();
   let copied = false;
@@ -878,6 +804,7 @@ function copyBySelection(text) {
     copied = false;
   }
   holder.remove();
+  focused?.focus?.({ preventScroll: true });
   return copied;
 }
 
@@ -970,7 +897,7 @@ async function endRound(id) {
     emit();
     return true;
   }
-  if (pairingServer && entry.pairingId) {
+  if (entry.pairingId) {
     emit();
     const answer = await Backend.cancel(entry.pairingId, true);
     heard(answer);
@@ -984,10 +911,9 @@ async function endRound(id) {
       return false;
     }
   }
-  // A round not yet open on the server is cancelled once it opens (see tickRelay).
+  // A round not yet open on the server is cancelled once it opens (see tickServer).
   if (entry.status !== 'waiting') return true;
   entry.status = 'ended';
-  entry.key = null;
   entry.heat = null;
   answeringIds.delete(entry.id);
   commitHistory();
@@ -1001,25 +927,31 @@ function newId() {
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+// A log row's second line: when it was measured, on this device's clock.
+// Entries from before this was kept still say what they said then.
+function measuredAt(now = new Date()) {
+  const two = (value) => String(value).padStart(2, '0');
+  const date = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join('-');
+  return `${date} ${two(now.getHours())}:${two(now.getMinutes())}`;
+}
+
 function commitHistory() {
   saveHistory(state.history);
 }
 
-// Logs the host's measurement: with the pairing server as soon as it locks,
-// so its round can open; with the relay the first time it leaves the
-// browser. Its 24 h start then.
+// Logs the host's measurement as soon as it locks, so its round can open on
+// the pairing server; its 24 h start then.
 function logWaiting() {
   if (state.history.some((entry) => entry.serial === state.myCode)) return;
   state.history.unshift({
     id: newId(),
     serial: state.myCode,
-    meta: SNAPSHOT_META,
+    meta: measuredAt(),
     status: 'waiting',
     sentAt: Date.now(),
     report: null,
     palette: state.snapshotPalette,
     heat: state.myHeat,
-    key: state.myKey,
     filed: false,
     // The round on the pairing server, once it is open.
     pairingId: null,
@@ -1037,16 +969,11 @@ function recordReport() {
   const report = liveReport();
   if (arrivedHeat?.pair === report.pair) report.peerHeat = arrivedHeat.heat;
   arrivedHeat = null;
-  // A host who typed the reply in can still be owed the guest's grid.
-  const waited = state.history.find((entry) => entry.serial === state.myCode && entry.status === 'waiting');
-  if (waited?.key && waited.filed) {
-    Relay.peerHeat(waited.serial, waited.key).then((heat) => attachPeerHeat(report.pair, heat));
-  }
   state.history = state.history.filter((entry) => entry.serial !== state.myCode && entry.serial !== report.pair);
   state.history.unshift({
     id: newId(),
     serial: report.pair,
-    meta: SNAPSHOT_META,
+    meta: measuredAt(),
     status: 'done',
     sentAt: null,
     report,
@@ -1096,7 +1023,6 @@ function restore(entry) {
   state.answers = reading.answers.slice();
   state.snapshotPalette = entry.palette;
   state.myHeat = entry.heat;
-  state.myKey = entry.key;
   state.sent = entry.handedOff;
   state.copied = false;
   // Picked up from the log or from home's plate; back returns there.
@@ -1104,16 +1030,15 @@ function restore(entry) {
   return true;
 }
 
-// MARK: Relay
+// MARK: Pairing server
 
-// How often a waiting serial asks the relay: briskly while its receipt is on
+// How often a waiting round asks the server: briskly while its receipt is on
 // screen, slowly from anywhere else.
 const ASK_ON_RECEIPT_MS = 5000;
 const ASK_ELSEWHERE_MS = 20_000;
 const RESEND_MS = 10_000;
-// The relay's clock and this device's needn't agree to the second.
+// The server's clock and this device's needn't agree to the second.
 const CLOCK_SLACK_MS = 10 * 60 * 1000;
-const HEAT_TRIES = 3;
 
 function setUnsentReply(reply) {
   unsentReply = reply;
@@ -1133,101 +1058,41 @@ function heard(answer) {
 // the next turn of the background timers. A sign-in that failed waits only
 // as long as it would for a pressed button.
 export function retryNow() {
-  if (!pairingServer) return;
   Backend.hurry();
   lastFile = 0;
   lastAsk = 0;
   lastSend = 0;
-  tickRelay();
+  tickServer();
 }
 
-// Runs once a second: pushes a guest's reply out, and asks after the host's
-// waiting serials.
-function tickRelay() {
+// Runs once a second: sends a guest's finished round on, opens the host's new
+// rounds, and asks after the ones waiting.
+function tickServer() {
   const now = Date.now();
 
-  if (unsentReply?.pairing && !sendingReply && now - lastSend >= RESEND_MS) {
+  if (unsentReply && !sendingReply && now - lastSend >= RESEND_MS) {
     lastSend = now;
     const sending = unsentReply;
-    if (pairingServer) {
-      sendingReply = true;
-      Backend.finish(sending.pairing, sending.guest, sending.heat ?? null)
-        .then((answer) => settleFinish(sending, answer))
-        .finally(() => {
-          sendingReply = false;
-        });
-    } else {
-      // Set up through the pairing server, which has since been switched off.
-      setUnsentReply(null);
-    }
-  } else if (unsentReply && now - lastSend >= RESEND_MS) {
-    lastSend = now;
-    const sending = unsentReply;
-    Relay.send(sending.host, sending.guest, sending.key ?? null, sending.heat ?? null).then(({ settled, heat }) => {
-      if (Heat.isGrid(heat)) {
-        const pair = [sending.host, sending.guest].sort().join(' × ');
-        if (!attachPeerHeat(pair, heat)) arrivedHeat = { pair, heat };
-      }
-      if (settled && unsentReply === sending) setUnsentReply(null);
-    });
+    sendingReply = true;
+    Backend.finish(sending.pairing, sending.guest, sending.heat ?? null)
+      .then((answer) => settleFinish(sending, answer))
+      .finally(() => {
+        sendingReply = false;
+      });
   }
 
   const waiting = state.history.filter((entry) => entry.status === 'waiting');
 
-  const unfiled = waiting.filter((entry) => (pairingServer || entry.key) && !entry.filed);
+  const unfiled = waiting.filter((entry) => !entry.filed);
   if (unfiled.length > 0 && !filing && now - lastFile >= RESEND_MS) {
     lastFile = now;
     filing = true;
-    Promise.all(
-      unfiled.slice(0, 3).map(async (entry) => {
-        if (pairingServer) {
-          await openRound(entry);
-          return;
-        }
-        if (!(await Relay.file(entry.serial, entry.key, entry.heat))) return;
-        entry.filed = true;
-        commitHistory();
-      }),
-    ).finally(() => {
+    Promise.all(unfiled.slice(0, 3).map(openRound)).finally(() => {
       filing = false;
     });
   }
 
-  if (pairingServer) {
-    askServer(waiting, now);
-    return;
-  }
-
-  if (waiting.length === 0 || asking) return;
-  const shown = state.screen === 'receipt' ? waiting.find((entry) => entry.serial === state.myCode) : undefined;
-  if (now - lastAsk < (shown ? ASK_ON_RECEIPT_MS : ASK_ELSEWHERE_MS)) return;
-  lastAsk = now;
-  asking = true;
-  // The one on screen, or else the newest few.
-  const entries = shown ? [shown] : waiting.slice(0, 3);
-  Promise.all(
-    entries.map(async (entry) => {
-      const reply = await Relay.reply(entry.serial);
-      if (!reply) return;
-      // The guest's grid comes with it, for this host's key. A fetch that
-      // fails is tried again on the next few asks before the report goes
-      // ahead without it.
-      let peerHeat = null;
-      if (entry.key && entry.filed) {
-        peerHeat = await Relay.peerHeat(entry.serial, entry.key);
-        if (peerHeat === undefined) {
-          const tries = (heatTries.get(entry.id) ?? 0) + 1;
-          heatTries.set(entry.id, tries);
-          if (tries < HEAT_TRIES) return;
-          peerHeat = null;
-        }
-      }
-      heatTries.delete(entry.id);
-      receive(reply, entry, peerHeat);
-    }),
-  ).finally(() => {
-    asking = false;
-  });
+  askServer(waiting, now);
 }
 
 // Opens a waiting entry's round on the pairing server. A serial someone else
@@ -1235,7 +1100,8 @@ function tickRelay() {
 async function openRound(entry) {
   const answer = await Backend.create(entry.serial, entry.heat);
   heard(answer);
-  if (answer === null) return;
+  // Too many rounds this hour: it opens once there is room again.
+  if (answer === null || answer.error === 'too_many') return;
   if (answer.ok) {
     entry.pairingId = answer.id;
     entry.filed = true;
@@ -1302,12 +1168,12 @@ function askServer(waiting, now) {
   });
 }
 
-// A reply came back through the relay: the waiting entry becomes the finished
+// A reply came back through the pairing server: the waiting entry becomes the finished
 // pair, unread. On its own receipt, that turns 05a into 05b.
 function receive(reply, entry, peerHeat = null) {
   if (entry.status !== 'waiting' || !state.history.includes(entry)) return;
   const host = entry.serial;
-  // Same checks as typing it in on 02, plus: it can't predate the serial.
+  // It has to answer the same draw, and it can't predate the serial.
   const own = Codec.decode(host);
   const theirs = Codec.decode(reply.guest);
   if (!own || !theirs || reply.guest === host || !sameSet(own.questions, theirs.questions)) return;
@@ -1323,9 +1189,8 @@ function receive(reply, entry, peerHeat = null) {
   entry.status = 'unread';
   entry.sentAt = null;
   entry.report = report;
-  // The grid lives on the report now, and the key has done its work.
+  // The grid lives on the report now.
   entry.heat = null;
-  entry.key = null;
   commitHistory();
   if (state.screen === 'receipt' && state.myCode === host) state.replyArrived = entry.id;
   emit();
@@ -1480,7 +1345,7 @@ export function clearHistory() {
   state.confirmingClear = false;
   // Rounds still out can't be answered once they are gone from here.
   for (const entry of state.history) {
-    if (pairingServer && entry.status === 'waiting' && entry.pairingId) Backend.cancel(entry.pairingId);
+    if (entry.status === 'waiting' && entry.pairingId) Backend.cancel(entry.pairingId);
   }
   state.history = [];
   commitHistory();

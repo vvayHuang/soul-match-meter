@@ -93,6 +93,7 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
     /// The host's serial while waiting; the pair once the reply is in. A
     /// serial someone else already has open is minted again (see `openRound`).
     var serial: String
+    /// When it was measured, as the log's row shows it.
     let meta: String
     var status: Status
     /// When the reading locked; its 24 h start then. Set on waiting entries only.
@@ -757,9 +758,6 @@ final class MeterModel {
         switch label {
         case "DEL":
             input = String(input.dropLast())
-        case "RND":
-            // Easter egg: a valid serial from a random stranger's soul.
-            input = String(SerialCodec.random().dropFirst(SerialCodec.prefix.count))
         default:
             guard input.count < SerialCodec.length else { return }
             input += label
@@ -811,6 +809,7 @@ final class MeterModel {
                 case "own_code": return self.fail(Self.errOwn)
                 case "used": return self.fail("ERR 17 · 這組序號已經被用過了")
                 case "gone": return self.fail("ERR 19 · 這組序號已失效", offeringHost: true)
+                case "too_many": return self.fail("ERR 23 · 輸入太多次，一小時後再試")
                 default: return self.fail(Self.errOffline)
                 }
             }
@@ -1039,7 +1038,15 @@ final class MeterModel {
         history[index].handedOff = true
     }
 
-    private static let snapshotMeta = "PEAK 41.8 °C · ε 0.80"
+    /// A log row's second line: when it was measured, on this phone's clock.
+    /// Entries from before this was kept still say what they said then.
+    private static func measuredAt(_ now: Date = .now) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        return String(
+            format: "%04d-%02d-%02d %02d:%02d",
+            parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0
+        )
+    }
 
     /// Logs the host's measurement as soon as it locks, so its round can open
     /// on the pairing server; its 24 h start then.
@@ -1047,7 +1054,7 @@ final class MeterModel {
         guard !history.contains(where: { $0.serial == myCode }) else { return }
         history.insert(
             HistoryEntry(
-                serial: myCode, meta: Self.snapshotMeta, status: .waiting, sentAt: .now, palette: snapshotPalette,
+                serial: myCode, meta: Self.measuredAt(), status: .waiting, sentAt: .now, palette: snapshotPalette,
                 heat: myHeat, usesServer: true, handedOff: handedOff
             ),
             at: 0
@@ -1065,7 +1072,7 @@ final class MeterModel {
         history.removeAll { $0.serial == myCode || $0.serial == report.pair }
         history.insert(
             HistoryEntry(
-                serial: report.pair, meta: Self.snapshotMeta, status: .done, report: report, palette: report.palette
+                serial: report.pair, meta: Self.measuredAt(), status: .done, report: report, palette: report.palette
             ),
             at: 0
         )
@@ -1311,7 +1318,9 @@ final class MeterModel {
         guard let entry = history.first(where: { $0.id == id }), !entry.filed else { return }
         let answer = await PairingServer.create(code: entry.serial, heat: entry.heat)
         heard(answer)
-        guard let answer, let index = history.firstIndex(where: { $0.id == id }) else { return }
+        // Too many rounds this hour: it opens once there is room again.
+        guard let answer, answer.error != "too_many",
+              let index = history.firstIndex(where: { $0.id == id }) else { return }
         if answer.ok, let pairing = answer.id {
             history[index].pairingId = pairing
             history[index].filed = true

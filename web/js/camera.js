@@ -26,6 +26,8 @@ const COUNT = W * H;
 const FRAME_MS = 1000 / 15;
 
 // 'idle' until asked, then 'starting', and 'running' or 'unavailable'.
+// 'paused' while the tab is hidden: the camera is off until a screen that
+// shows it is back in view.
 let status = 'idle';
 let live = false;
 let table = lut(DEFAULT_PALETTE);
@@ -152,7 +154,10 @@ export function setPalette(id) {
 // Asks for the front camera. Browsers only allow it from a touch, and only
 // once per page: a refusal stands.
 export async function start() {
-  if (status !== 'idle') return;
+  if (status === 'idle') await open();
+}
+
+async function open() {
   if (!navigator.mediaDevices?.getUserMedia) {
     status = 'unavailable';
     notify();
@@ -164,36 +169,75 @@ export async function start() {
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } },
       audio: false,
     });
-    video = document.createElement('video');
-    // Without these an iPhone plays the camera full screen, or not at all.
-    video.playsInline = true;
-    video.muted = true;
-    video.autoplay = true;
-    video.setAttribute('playsinline', '');
-    video.setAttribute('aria-hidden', 'true');
-    video.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
-    document.body.append(video);
-    video.srcObject = stream;
-    await video.play();
+    // Hidden while the browser was asking.
+    if (document.hidden) {
+      stop(stream);
+      status = 'paused';
+      return;
+    }
+    if (!video) {
+      video = document.createElement('video');
+      // Without these an iPhone plays the camera full screen, or not at all.
+      video.playsInline = true;
+      video.muted = true;
+      video.autoplay = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('aria-hidden', 'true');
+      video.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+      document.body.append(video);
 
-    grab = document.createElement('canvas');
-    grab.width = W;
-    grab.height = H;
-    grabContext = grab.getContext('2d', { willReadFrequently: true });
-    canvas();
+      grab = document.createElement('canvas');
+      grab.width = W;
+      grab.height = H;
+      grabContext = grab.getContext('2d', { willReadFrequently: true });
+      canvas();
+    }
+    video.srcObject = stream;
     status = 'running';
+    await video.play();
     schedule();
   } catch {
+    // Hidden before the first frame played: that is a pause, not a refusal.
+    if (status === 'paused') return;
+    // Turned off since: the last frame isn't live any more, so the stills
+    // take over.
+    framed = false;
     status = 'unavailable';
     notify();
   }
 }
+
+function stop(stream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+// The camera goes off with the tab, and its light with it. Coming back turns
+// it on again only once a screen shows the feed.
+function pause() {
+  if (status !== 'running') return;
+  status = 'paused';
+  cancelAnimationFrame(loop);
+  loop = 0;
+  const stream = video.srcObject;
+  video.srcObject = null;
+  if (stream) stop(stream);
+}
+
+function resume() {
+  if (status === 'paused' && live && !document.hidden) open();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause();
+  else resume();
+});
 
 // Off while no screen shows the feed: frames arrive and are left unprocessed.
 export function setLive(on) {
   if (live === on) return;
   live = on;
   if (on) {
+    resume();
     // A NUC that fell due while paused would freeze the feed the moment it's back.
     nextNuc = 0;
     frozenUntil = 0;

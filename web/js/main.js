@@ -118,6 +118,12 @@ let mounted = null;
 let mountedName = null;
 let warmed = null;
 
+// The focus goes with whatever it was on. When that is gone, the screen takes
+// it, so a keyboard or a screen reader isn't sent back to the top of the page.
+function keepFocus(held) {
+  if (held && !stage.contains(document.activeElement)) mounted.el.focus({ preventScroll: true });
+}
+
 function render() {
   // Repaint the stills for the palette in use before a screen asks for them.
   if (state.palette !== warmed) {
@@ -126,7 +132,9 @@ function render() {
   }
   if (state.screen === mountedName) {
     showField(state.screen, mountedName);
+    const held = stage.contains(document.activeElement);
     mounted.update?.();
+    keepFocus(held);
     return;
   }
   mounted?.destroy?.();
@@ -134,7 +142,12 @@ function render() {
   mountedName = state.screen;
   showField(state.screen, previous);
   mounted = SCREENS[state.screen]({ reducedMotion });
+  // A new screen starts from its top, unless the page only just opened or the
+  // focus is somewhere outside the instrument.
+  const held = previous !== null
+    && (document.activeElement === document.body || stage.contains(document.activeElement));
   stage.replaceChildren(mounted.el);
+  keepFocus(held);
 }
 
 const { debug, linkDigits } = readUrl();

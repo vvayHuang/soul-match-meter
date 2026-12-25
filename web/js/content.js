@@ -1,6 +1,6 @@
 // Copied verbatim from the app. Change the app first, then mirror it here.
 //
-// QUESTION_BANK, RESULT_TIERS, SNAPSHOT_META, toast and error text:
+// QUESTION_BANK, RESULT_TIERS, toast and error text:
 //   soul-match-meter/Model/MeterModel.swift
 // Screen labels: soul-match-meter/Screens/*.swift (named per entry below)
 
@@ -82,8 +82,6 @@ export const RESULT_TIERS = [
   { min: 0, title: '不同頻道的兩台電視' },
 ];
 
-export const SNAPSHOT_META = 'PEAK 41.8 °C · ε 0.80';
-
 // The first run's introduction: who measures first, and what the serial is
 // for. IntroScreen.swift has the same cards.
 export const INTRO = [
@@ -101,17 +99,31 @@ export const INTRO = [
   },
 ];
 
+// What a screen reader calls each screen as it opens.
+export const SCREEN_NAMES = {
+  boot: '開機',
+  intro: '使用說明',
+  home: '首頁',
+  serial: '輸入序號',
+  calibration: '回答問題',
+  hold: '按住測量',
+  receipt: '收據',
+  report: '配對報告',
+  settings: '設定',
+  history: '紀錄',
+};
+
 export const TEXT = {
   // MeterModel.submitCode
   errShort: (length) => `ERR 07 · 序號不足 ${length} 碼`,
   errChecksum: 'ERR 09 · 校驗失敗，這個靈魂不存在',
   errOwn: 'ERR 11 · 這是你自己的序號',
-  errWrongSet: 'ERR 13 · 題目對不上，這不是回給你的序號',
-  // Web only for now: the pairing server's answers (see backend.js).
+  // The pairing server's answers (see backend.js).
   errNotFound: 'ERR 15 · 序號錯誤，找不到這一輪',
   errUsed: 'ERR 17 · 這組序號已經被用過了',
   errGone: 'ERR 19 · 這組序號已失效',
   errOffline: 'ERR 21 · 連不上配對伺服器，稍後再試',
+  errTooMany: 'ERR 23 · 輸入太多次，一小時後再試',
   serialChecking: '確認中…',
   serialStartHost: '改成我先開始測',
 
@@ -122,7 +134,7 @@ export const TEXT = {
   // MeterModel.factoryReset, clearHistory
   toastReset: '已回復原廠設定',
   toastCleared: '紀錄已清空',
-  // Web only for now: ending a round on the pairing server.
+  // Ending a round on the pairing server.
   toastOffline: '連不上配對伺服器，稍後再試',
   toastJustFinished: '對方剛好測完了，結果馬上出來',
   // The pairing server didn't answer: it keeps trying, and 重試 tries now.
@@ -150,7 +162,7 @@ export const TEXT = {
   hintUnread: '開啟配對報告',
   shareAgain: '再傳一次',
   measureAgain: '再測一次',
-  // Web only for now: one round waits at a time, and the host can end it.
+  // One round waits at a time, and the host can end it.
   endRound: '結束這一輪',
   confirmEndTitle: '結束這一輪？',
   confirmEndNote: '結束後，對方就不能再用這組序號了。',
@@ -167,10 +179,8 @@ export const TEXT = {
   noticeUsed: '這組序號已經被別人用過了',
 
   // SerialEntryScreen.swift
-  serialTitleReply: '輸入對方回傳的序號',
-  serialTitleGuest: '輸入對方的測量序號',
+  serialTitle: '輸入對方的測量序號',
   serialConfirm: '確認序號',
-  keyRandom: '隨機序號',
   keyDelete: '刪除',
   back: '返回',
 
@@ -193,9 +203,7 @@ export const TEXT = {
   receiptArrived: '對方已回傳。',
   receiptCopy: '複製序號 · 去貼給對方',
   receiptCopyAgain: '再複製一次',
-  receiptNextHost: '對方回傳了 · 輸入他的序號',
   receiptNextArrived: '對方回傳了 · 看配對報告',
-  // Web only for now.
   receiptAnswering: '對方正在測量……',
   receiptOpening: '正在連上配對伺服器……連上之前，對方還不能用這組序號。',
   receiptShare: '分享序號 · 傳給對方',
@@ -220,7 +228,6 @@ export const TEXT = {
   settingPalette: '色盤',
   settingHold: '測量時長',
   settingShutter: '快門音效',
-  // Web only: the app has no pair photo yet.
   settingPairPhoto: '報告合照',
   settingPairPhotoNote: '報告合照開啟時，會把你測量當下的熱像傳給對方，雙方都開啟才會出現合照。不想傳可以關閉。',
   holdOption: (seconds) => `${seconds} s`,
@@ -231,7 +238,7 @@ export const TEXT = {
   // HistoryScreen.swift
   historyCount: (count) => `${count} SNAPSHOTS`,
   historyEmptyTitle: '還沒有任何測量紀錄',
-  historyEmptyNote: '本機只保存 24 小時內的快照。目前是空的，這很正常。',
+  historyEmptyNote: '測完的紀錄會一直留在本機，直到你清空。目前是空的，這很正常。',
   historyFirst: '去測第一次',
   historyClear: '清空紀錄',
   confirmClearTitle: '清空所有紀錄？',

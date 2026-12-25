@@ -1,5 +1,5 @@
-// Where the pairing server is. Both empty: the web version pairs through the
-// older Cloudflare relay instead (see relay.js).
+// Where the pairing server is. Both empty: everything but pairing works, as
+// it does offline.
 //
 // Leave this file as it is in the repository. The deploy fills it in from the
 // repository's Actions variables SUPABASE_URL and SUPABASE_ANON_KEY (see

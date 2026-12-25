@@ -16,10 +16,10 @@ const URL_BASE = 'https://project.supabase.co';
 // A fresh copy of backend.js with a config of its own, so each test starts
 // signed out.
 let copies = 0;
-async function load() {
+async function load(url = `${URL_BASE}/`) {
   const dir = mkdtempSync(join(tmpdir(), 'backend-'));
   copyFileSync(new URL('../../web/js/backend.js', import.meta.url), join(dir, 'backend.js'));
-  writeFileSync(join(dir, 'config.js'), `export const SUPABASE_URL = '${URL_BASE}/';\nexport const SUPABASE_ANON_KEY = 'anon';\n`);
+  writeFileSync(join(dir, 'config.js'), `export const SUPABASE_URL = '${url}';\nexport const SUPABASE_ANON_KEY = 'anon';\n`);
   copies += 1;
   return import(`${pathToFileURL(join(dir, 'backend.js'))}?${copies}`);
 }
@@ -53,6 +53,15 @@ function server(routes) {
   };
   return seen;
 }
+
+test('without a server to call, answers as it does offline', async () => {
+  globalThis.localStorage = storage();
+  const Backend = await load('');
+  const seen = server([]);
+  assert.equal(Backend.enabled, false);
+  assert.equal(await Backend.join('SM-033000'), null);
+  assert.equal(seen.length, 0);
+});
 
 test('signs in anonymously once, then reuses the session', async () => {
   globalThis.localStorage = storage();

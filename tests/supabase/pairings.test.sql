@@ -4,6 +4,7 @@
 --     psql -v ON_ERROR_STOP=1 -d <scratch db> \
 --       -f tests/supabase/supabase-stub.sql \
 --       -f supabase/migrations/20261221000000_pairings.sql \
+--       -f supabase/migrations/20261225120000_guess_limit.sql \
 --       -f tests/supabase/pairings.test.sql
 --
 -- Serials: SM-033000, SM-800910 and SM-954457 share a question draw;
@@ -14,7 +15,9 @@
 insert into auth.users values
   ('00000000-0000-0000-0000-00000000000a'),
   ('00000000-0000-0000-0000-00000000000b'),
-  ('00000000-0000-0000-0000-00000000000c');
+  ('00000000-0000-0000-0000-00000000000c'),
+  ('00000000-0000-0000-0000-00000000000d'),
+  ('00000000-0000-0000-0000-00000000000e');
 
 -- Calls `call` as `who`, the way a signed-in browser would.
 create function pg_temp.as_user(who text, call text) returns jsonb language plpgsql as $$
@@ -137,6 +140,61 @@ begin
 end;
 $$;
 
+-- Going through serials stops working after ten wrong ones.
+do $$
+declare
+  a constant text := '00000000-0000-0000-0000-00000000000a';
+  d constant text := '00000000-0000-0000-0000-00000000000d';
+  e constant text := '00000000-0000-0000-0000-00000000000e';
+  made jsonb;
+  open_id text;
+begin
+  delete from public.pairings;
+  delete from public.serial_misses;
+  made := pg_temp.as_user(a, $q$public.create_pairing('SM-033000')$q$);
+  open_id := made->>'id';
+
+  -- What isn't a guess isn't counted.
+  for i in 1..12 loop
+    perform pg_temp.as_user(d, $q$public.join_pairing('SM-033001')$q$);
+    perform pg_temp.as_user(a, $q$public.join_pairing('SM-033000')$q$);
+  end loop;
+  perform pg_temp.expect('typos are not counted', pg_temp.as_user(d, $q$public.join_pairing('SM-921604')$q$), '{"error":"not_found"}');
+  perform pg_temp.expect('own serial is not counted', pg_temp.as_user(a, $q$public.join_pairing('SM-033000')$q$), '{"error":"own_code"}');
+
+  -- Nine more make ten; then not even the right one works.
+  for i in 1..9 loop
+    perform pg_temp.expect('wrong serial ' || i + 1, pg_temp.as_user(d, $q$public.join_pairing('SM-921604')$q$), '{"error":"not_found"}');
+  end loop;
+  perform pg_temp.expect('an eleventh is refused', pg_temp.as_user(d, $q$public.join_pairing('SM-921604')$q$), '{"ok":false,"error":"too_many"}');
+  perform pg_temp.expect('so is the right one', pg_temp.as_user(d, $q$public.join_pairing('SM-033000')$q$), '{"ok":false,"error":"too_many"}');
+  perform pg_temp.expect('and opening a round', pg_temp.as_user(d, $q$public.create_pairing('SM-921604')$q$), '{"ok":false,"error":"too_many"}');
+  perform pg_temp.expect('A''s round is still waiting', pg_temp.as_user(a, format('public.pairing_status(%L)', open_id)), '{"status":"waiting"}');
+  perform pg_temp.expect('nobody else is held up', pg_temp.as_user(e, $q$public.join_pairing('SM-033000')$q$), '{"ok":true}');
+  perform pg_temp.as_user(e, format('public.leave_pairing(%L)', open_id));
+
+  -- An hour later it works again.
+  update public.serial_misses set since = now() - interval '61 minutes' where user_id = d::uuid;
+  perform pg_temp.expect('an hour later', pg_temp.as_user(d, $q$public.join_pairing('SM-033000')$q$), '{"ok":true}');
+
+  -- Opening rounds to see which serials are taken is counted too.
+  for i in 1..10 loop
+    perform pg_temp.expect('taken serial ' || i, pg_temp.as_user(e, $q$public.create_pairing('SM-033000')$q$), '{"error":"code_taken"}');
+  end loop;
+  perform pg_temp.expect('an eleventh taken serial', pg_temp.as_user(e, $q$public.create_pairing('SM-033000')$q$), '{"ok":false,"error":"too_many"}');
+
+  -- Twenty rounds an hour. A already has one; sending it again is no new one.
+  for i in 1..19 loop
+    perform pg_temp.expect('round ' || i + 1, pg_temp.as_user(a, format('public.create_pairing(%L)', case when i % 2 = 0 then 'SM-954457' else 'SM-921604' end)), '{"ok":true}');
+  end loop;
+  perform pg_temp.expect('a retry of the last', pg_temp.as_user(a, $q$public.create_pairing('SM-921604')$q$), '{"ok":true}');
+  perform pg_temp.expect('a twenty-first round', pg_temp.as_user(a, $q$public.create_pairing('SM-954457')$q$), '{"ok":false,"error":"too_many"}');
+
+  -- C needs a round of its own for the checks below.
+  perform pg_temp.as_user('00000000-0000-0000-0000-00000000000c', $q$public.create_pairing('SM-800910')$q$);
+end;
+$$;
+
 -- What a browser can see of the table on its own.
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
@@ -163,6 +221,18 @@ begin
   begin
     perform public.sm_tidy('SM-921604');
     raise exception 'sm_tidy is callable';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform misses from public.serial_misses;
+    raise exception 'serial_misses is readable';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.sm_guessed_out(auth.uid());
+    raise exception 'sm_guessed_out is callable';
   exception when insufficient_privilege then
     null;
   end;
