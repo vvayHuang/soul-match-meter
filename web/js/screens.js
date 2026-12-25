@@ -966,9 +966,27 @@ function history() {
   const body = h('div', { class: 'log-body' });
   const passing = toastSlot();
   let shown = null;
+  let shownDialog = null;
+  let overlay = null;
 
   const update = () => {
     passing.update();
+    // Clearing also ends a round still out, so the question says so.
+    const waiting = state.history.some((entry) => entry.status === 'waiting');
+    const note = !state.confirmingClear ? null : waiting ? TEXT.confirmClearNoteWaiting : TEXT.confirmClearNote;
+    if (note !== shownDialog) {
+      shownDialog = note;
+      overlay?.remove();
+      overlay = note && dialog(
+        TEXT.confirmClearTitle,
+        note,
+        TEXT.confirmKeep,
+        () => model.cancelClear(),
+        TEXT.confirmClearYes,
+        () => model.clearHistory(),
+      );
+      if (overlay) el.append(overlay);
+    }
     const signature = state.history.map((entry) => `${entry.id}:${entry.status}`).join(',');
     if (signature === shown) return;
     shown = signature;
@@ -996,7 +1014,7 @@ function history() {
         h('div', { class: 'log-list' }, state.history.map(logRow)),
         spacer(),
         passing.slot,
-        button(TEXT.historyClear, () => model.clearHistory()),
+        button(TEXT.historyClear, () => model.askClear()),
       );
     }
   };

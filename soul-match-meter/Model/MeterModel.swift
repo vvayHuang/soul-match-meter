@@ -323,6 +323,8 @@ final class MeterModel {
     var confirmingJoin = false
     /// 04: whether dropping the measurement under way waits on an answer.
     var confirmingAbandon = false
+    /// 08: whether emptying the log waits on an answer.
+    var confirmingClear = false
     /// The pairing server didn't answer the last try (offline, or it is down).
     /// Shown, with a way to try again, while something is waiting on it.
     var offline = false
@@ -600,6 +602,7 @@ final class MeterModel {
         confirmingNewRound = false
         confirmingJoin = false
         confirmingAbandon = false
+        confirmingClear = false
         if next != .home { notice = "" }
 
         switch next {
@@ -1567,6 +1570,7 @@ final class MeterModel {
     }
 
     func clearHistory() {
+        confirmingClear = false
         // Rounds still out can't be answered once they are gone from here.
         for entry in history where entry.status == .waiting {
             guard let pairing = entry.pairingId else { continue }

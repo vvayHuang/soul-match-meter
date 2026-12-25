@@ -106,6 +106,8 @@ export const state = {
   confirmingJoin: false,
   // 04: whether dropping the measurement under way waits on an answer.
   confirmingAbandon: false,
+  // 08: whether emptying the log waits on an answer.
+  confirmingClear: false,
   // The pairing server didn't answer the last try (offline, or it is down).
   // Shown, with a way to try again, while something is waiting on it.
   offline: false,
@@ -371,6 +373,7 @@ export function go(next, report = null) {
   state.confirmingJoin = false;
   joinDigits = null;
   state.confirmingAbandon = false;
+  state.confirmingClear = false;
   if (next !== 'home') state.notice = '';
 
   if (next === 'boot') armBoot();
@@ -1462,7 +1465,19 @@ export function factoryReset() {
   showToast(TEXT.toastReset);
 }
 
+// 08's 清空紀錄: asks first, there is no getting the log back.
+export function askClear() {
+  state.confirmingClear = true;
+  emit();
+}
+
+export function cancelClear() {
+  state.confirmingClear = false;
+  emit();
+}
+
 export function clearHistory() {
+  state.confirmingClear = false;
   // Rounds still out can't be answered once they are gone from here.
   for (const entry of state.history) {
     if (pairingServer && entry.status === 'waiting' && entry.pairingId) Backend.cancel(entry.pairingId);

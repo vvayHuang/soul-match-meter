@@ -18,6 +18,27 @@ struct HistoryScreen: View {
                 filledState
             }
         }
+        .overlay {
+            if model.confirmingClear {
+                ZStack {
+                    Color(hex: 0x04060E, alpha: 0.78).ignoresSafeArea()
+
+                    ConfirmDialog(
+                        title: "清空所有紀錄？",
+                        // Clearing also ends a round still out, so the question says so.
+                        note: model.history.contains { $0.status == .waiting }
+                            ? "清空後找不回來，還在等的這一輪也會結束。"
+                            : "清空後找不回來。",
+                        confirmLabel: "清空",
+                        cancelLabel: "先不要",
+                        onCancel: { model.confirmingClear = false },
+                        onConfirm: { model.clearHistory() }
+                    )
+                    .padding(IR.screenInset)
+                }
+            }
+        }
+        .animation(IR.uiCurveFast, value: model.confirmingClear)
     }
 
     private var emptyState: some View {
@@ -77,7 +98,7 @@ struct HistoryScreen: View {
                 HudToast(message: model.toast)
             }
 
-            HudButton(title: "清空紀錄") { model.clearHistory() }
+            HudButton(title: "清空紀錄") { model.confirmingClear = true }
         }
         .frame(maxHeight: .infinity)
     }
