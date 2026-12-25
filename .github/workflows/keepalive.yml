@@ -1,0 +1,38 @@
+name: Keep the pairing server awake
+
+# Supabase pauses free projects after a week with too little activity, and
+# then nobody can pair. A few requests a day are enough to prevent it.
+#
+# GitHub switches scheduled workflows off after 60 days without a commit to a
+# public repository. Turn it back on under Actions → this workflow → Enable.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The same Actions variables the web version is deployed with (see
+      # pages.yml). sm_ping only answers with the database's clock.
+      - name: Ask the database for the time
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          url="$(tr -d '[:space:]' <<< "$SUPABASE_URL")"
+          key="$(tr -d '[:space:]' <<< "$SUPABASE_ANON_KEY")"
+          if [ -z "$url" ] || [ -z "$key" ]; then
+            echo '::error::SUPABASE_URL or SUPABASE_ANON_KEY is not set'
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            --max-time 20 --retry 3 --retry-delay 10 --retry-all-errors \
+            --request POST "${url%/}/rest/v1/rpc/sm_ping" \
+            --header "apikey: $key" \
+            --header 'Content-Type: application/json' \
+            --data '{}'

@@ -5,7 +5,7 @@
 ## 一次性設定
 
 1. **開啟匿名登入**：Supabase 後台 → Authentication → Sign In / Providers → 打開 **Allow anonymous sign-ins** → Save。
-2. **建資料表**：後台 → SQL Editor → New query，把 [`migrations/20261221000000_pairings.sql`](migrations/20261221000000_pairings.sql) 整份貼上 → Run。只要跑一次。
+2. **建資料表**：後台 → SQL Editor → New query，把 [`migrations/20261221000000_pairings.sql`](migrations/20261221000000_pairings.sql) 整份貼上 → Run。再用同樣方式跑 [`migrations/20261225000000_purge_and_ping.sql`](migrations/20261225000000_purge_and_ping.sql)（定時刪除與保活）。各跑一次。
 3. **把網址和金鑰給網頁版**：
    - 在 Supabase 後台 → Project Settings → API（或 API Keys）找到 **Project URL** 和 **anon / publishable key**。不要用 `service_role` / secret key。
    - GitHub repo → Settings → Secrets and variables → Actions → **Variables** 分頁 → New repository variable，新增兩個：
@@ -22,9 +22,18 @@ anon key 本來就是給瀏覽器用的公開金鑰，放在網頁裡沒關係�
 ## 裡面有什麼
 
 - `pairings`：一輪一列。狀態 `waiting`（①等 B）→ `answering`（②B 作答中，序號鎖住）→ `done`（③完成）；`cancelled` / `expired`（✕A 結束、或 24 小時沒人完成）。B 中途離開會回到 ①；B 拿走序號 15 分鐘沒測完也會自動放開。
-- 一組序號只能用一次。每一列建立 48 小時後刪除。
+- 一組序號只能用一次。每一列建立 48 小時後刪除：資料庫排程（pg_cron）的 `purge-pairings` 每小時刪一次，沒人在玩也會刪。
 - 每個人只讀得到自己是 A 或 B 的那幾列，讀不到熱度資料；所有寫入都只能透過函式：`create_pairing`、`pairing_status`、`cancel_pairing`（A），`join_pairing`、`leave_pairing`、`finish_pairing`（B）。
 - `push_tokens`：之後 iOS 推播和 Web Push 用，現在還沒用到。
+- `sm_ping`：只回傳資料庫時間，給下面的保活用。
+
+## 保活
+
+免費專案一週活動太少會被 Supabase 暫停，暫停後就不能配對。[`keepalive.yml`](../.github/workflows/keepalive.yml) 每 6 小時呼叫一次 `sm_ping`，用的是上面第 3 步的兩個變數。
+
+- 手動跑一次：GitHub → Actions → Keep the pairing server awake → Run workflow。
+- 公開的 repo 超過 60 天沒有新 commit，GitHub 會關掉排程；到同一頁按 Enable workflow 打開。
+- 收到 Supabase 的暫停警告信時，到後台打開專案，再看這個排程有沒有在跑。
 
 ## 測試
 
